@@ -1122,4 +1122,52 @@ test('맞바꾼 메모에 상대 이름도 적는다', () => {
   assert.strictEqual(days[1].dowNoteSermon, '가 님 월요일 설교가 두 번째라 2026-09-15 Janet 박 님과 순서 바꿈');
 });
 
+/* ---------- 다시 만들 때 지난 날짜를 그대로 두기 ---------- */
+
+test('그대로 두는 지난 날은 같은 요일이 넘쳐도 옮기지 않고, 뒤에서 그날과 바꾸지도 않는다', () => {
+  const days = [
+    wd('2026-09-07', 1, '가'), wd('2026-09-08', 2, '나'),
+    wd('2026-09-14', 1, '가'),          // 월요일 두 번째지만 이미 지난 날
+    wd('2026-09-15', 2, '다')
+  ];
+  days[0].locked = days[1].locked = days[2].locked = true;
+  fix(days);
+  assert.deepStrictEqual(days.map(d => d.preacher), ['가', '나', '가', '다']);
+  days.forEach(d => assert.strictEqual(d.dowNoteSermon, undefined));
+
+  const tail = [
+    wd('2026-09-07', 1, '가'), wd('2026-09-08', 2, '다'),
+    wd('2026-09-14', 1, '가')           // 넘침. 바꿀 상대는 앞쪽 지난 날뿐
+  ];
+  tail[0].locked = tail[1].locked = true;
+  fix(tail);
+  assert.deepStrictEqual(tail.map(d => d.preacher), ['가', '다', '가'], '지난 날과 바꾸면 안 된다');
+  assert.ok(tail[2].dowWarnSermon, '못 바꿨다고 알려야 한다');
+});
+
+test('엔진: 고정한 날은 적힌 이름 그대로, 그 다음 날부터 주어진 자리에서 잇는다', () => {
+  const rot = { sermon: ['가', '나', '다', '라'], backup: ['A', 'B', 'C', 'D'], usher: ['u1', 'u2', 'u3', 'u4'] };
+  const plainRun = R.ceBuildSchedule(CFG, rot, [], '2026-09-12', null, { snapAt: '2026-09-04' });
+  assert.deepStrictEqual(plainRun.dawnDays.slice(0, 4).map(d => d.preacher), ['가', '나', '다', '라']);
+  assert.strictEqual(plainRun.ptrAt.sermon, 0, '9/4 에는 다시 맨 위 차례');
+  assert.strictEqual(plainRun.ptrAt.usher, 2, '9/9 주 현관안내는 셋째 사람부터');
+
+  const s = R.ceBuildSchedule(CFG, rot, [], '2026-09-12', null, {
+    fixed: { from: '2026-09-01', cut: '2026-09-03',
+      preacher: { '2026-09-01': '외부', '2026-09-02': '다', '2026-09-03': '가' },
+      notes: { '2026-09-02': '손으로 바꿈' },
+      backup: { '2026-08-31': ['D', 'C'] }, usher: { '2026-08-31': ['u4', 'u3'] } },
+    resume: { iso: '2026-09-04', ptr: { sermon: 1, backup: 0, usher: 0 } }
+  });
+  assert.deepStrictEqual(s.dawnDays.slice(0, 6).map(d => d.preacher), ['가', '외부', '다', '가', '나', '다']);
+  assert.strictEqual(s.byIso['2026-09-02'].dowNoteSermon, '손으로 바꿈');
+  assert.strictEqual(s.byIso['2026-09-02'].locked, true);
+  assert.strictEqual(s.byIso['2026-09-04'].locked, false);
+  assert.deepStrictEqual(s.byIso['2026-09-02'].backups, ['D', 'C']);
+  assert.deepStrictEqual(s.byIso['2026-09-05'].backups, ['D', 'C'], '그 주 토요일도 같은 두 사람');
+  assert.deepStrictEqual(s.byIso['2026-09-09'].backups, ['A', 'B'], '다음 주는 주어진 자리부터');
+  assert.deepStrictEqual(s.byIso['2026-09-02'].ushers, ['u4', 'u3']);
+  assert.deepStrictEqual(s.byIso['2026-09-09'].ushers, ['u1', 'u2']);
+});
+
 console.log('\n' + passed + ' passed');

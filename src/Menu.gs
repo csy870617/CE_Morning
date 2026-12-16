@@ -83,6 +83,10 @@ function ceOnNamePick(e, sh) {
 
 function ceMenuSetup() {
   var ui = SpreadsheetApp.getUi();
+  ceWithLock(ui, function () { ceMenuSetupLocked(ui); });
+}
+
+function ceMenuSetupLocked(ui) {
   try {
     var res = ceSetupAll();
     var msg = [];
@@ -102,6 +106,7 @@ function ceMenuSetup() {
       msg.push('');
       msg.push('※ 이제 쓰지 않는 탭이 남아 있습니다: ' + stale.join(', '));
       msg.push('   지우셔도 배정에는 아무 영향이 없습니다.');
+      msg.push('   단, 숨겨 둔 [' + CE_TAB.STORE + '] 탭은 달력에 적은 기록이라 지우면 안 됩니다.');
     }
 
     msg.push('');
@@ -190,23 +195,81 @@ function ceFindSettingRow(sh, key) {
 
 function ceRunGenerate(year, month) {
   var ui = SpreadsheetApp.getUi();
-  try {
-    var out = ceGenerateMonth(year, month);
-    var sh = ceSheet(out.sheetName, false);
-    if (sh) ceSS().setActiveSheet(sh);
+  ceWithLock(ui, function () {
+    try {
+      var today = ceTodayIso();
+      var out = ceGenerateMonth(year, month, {
+        keepUntil: today,
+        confirm: function (changes, info) { return ceConfirmOverwrite(ui, changes, info, today); }
+      });
+      if (out.cancelled) {
+        ui.alert('새로 만들지 않았습니다. [' + out.sheetName + '] 표는 그대로입니다.');
+        return;
+      }
+      var sh = ceSheet(out.sheetName, false);
+      if (sh) ceSS().setActiveSheet(sh);
 
-    var msg = ['[' + out.sheetName + '] 배정을 마쳤습니다.'];
-    if (out.notes.length) {
-      msg.push('');
-      msg.push(out.notes.join('\n'));
+      var msg = ['[' + out.sheetName + '] 배정을 마쳤습니다.'];
+      if (out.notes.length) {
+        msg.push('');
+        msg.push(out.notes.join('\n'));
+      }
+      if (out.warnings.length) {
+        msg.push('');
+        msg.push('확인이 필요한 날:');
+        msg.push(out.warnings.join('\n'));
+      }
+      ui.alert(msg.join('\n'));
+    } catch (e) {
+      ui.alert('오류: ' + e.message);
     }
-    if (out.warnings.length) {
-      msg.push('');
-      msg.push('확인이 필요한 날:');
-      msg.push(out.warnings.join('\n'));
+  });
+}
+
+/* 확인 창에 한 번에 보여 줄 바뀌는 칸 수 */
+var CE_CONFIRM_MAX_LINES = 15;
+
+/**
+ * 이미 있는 표를 새로 쓰기 전에, 이름이 바뀌는 칸을 보여 주고 물어봅니다.
+ * 손으로 맞바꾸거나 고친 칸이 말없이 원래대로 돌아가지 않게 하려는 것입니다.
+ */
+function ceConfirmOverwrite(ui, changes, info, today) {
+  var lines = ['[' + info.sheetName + '] 표가 이미 있습니다. 새로 만들면 아래 칸의 이름이 바뀝니다.',
+    '손으로 고치신 칸이면, 새로 만든 뒤 다시 고쳐 주셔야 합니다. 표 밖에 적어 두신 글도 지워집니다.', ''];
+  var shown = changes.slice(0, CE_CONFIRM_MAX_LINES);
+  for (var i = 0; i < shown.length; i++) lines.push('  ' + shown[i]);
+  if (changes.length > shown.length) lines.push('  … 외 ' + (changes.length - shown.length) + '칸');
+  lines.push('');
+  if (info.keep) {
+    lines.push('(' + ceShortDay(info.keep.cut) + ' 까지는 지금 표에 적힌 이름을 그대로 둡니다.)');
+  } else if (today && info.sheetName <= today.slice(0, 7)) {
+    lines.push('(지난 날짜도 지금 명단으로 새로 계산합니다.)');
+  }
+  lines.push('새로 만들까요?');
+  var answer = ui.alert('배정표 새로 만들기', lines.join('\n'), ui.ButtonSet.YES_NO);
+  return answer === ui.Button.YES;
+}
+
+/**
+ * 두 사람이 동시에 메뉴를 눌러 표를 서로 덮어쓰지 않게, 한 사람씩 차례로 돌립니다.
+ * 잠금을 못 쓰는 환경이면 그냥 돌립니다.
+ */
+function ceWithLock(ui, fn) {
+  var lock = null;
+  try {
+    lock = LockService.getDocumentLock();
+  } catch (err) {
+    lock = null;
+  }
+  if (lock && !lock.tryLock(20000)) {
+    ui.alert('다른 분이 지금 배정표를 만들거나 설정을 바꾸고 있습니다. 잠시 뒤 다시 눌러 주세요.');
+    return;
+  }
+  try {
+    fn();
+  } finally {
+    if (lock) {
+      try { lock.releaseLock(); } catch (err2) { /* 이미 풀렸으면 그만 */ }
     }
-    ui.alert(msg.join('\n'));
-  } catch (e) {
-    ui.alert('오류: ' + e.message);
   }
 }

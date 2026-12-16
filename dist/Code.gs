@@ -310,6 +310,12 @@ function ceEnforceSameDowLimit(days, field, role, exceptions) {
     var a = days[i];
     if (!counts(a)) continue;
 
+    // 이미 지난 날(다시 만들 때 표 그대로 두는 날)은 세기만 하고 옮기지 않습니다.
+    if (a.locked) {
+      bump(used, a.iso, a.dow, a[field], 1);
+      continue;
+    }
+
     if (at(used, a.iso, a.dow, a[field]) < ceSameDowMax(a.dow)) {
       bump(used, a.iso, a.dow, a[field], 1);
       continue;
@@ -433,6 +439,7 @@ function ceFindSameDowSwap(days, from, step, tally, field, role, exceptions) {
     var b = days[j];
     if (b.iso.slice(0, 7) !== month) break;        // 달을 넘기면서까지 찾지는 않습니다
     if (b.swapGroup !== 'week' || !b[field]) continue;
+    if (b.locked) continue;                        // 이미 지난 날은 바꾸지 않습니다
     if (b.dow === a.dow) continue;                 // 같은 요일끼리 바꾸면 뜻이 없습니다
     if (count(a.iso, a.dow, b[field]) + 1 > ceSameDowMax(a.dow)) continue;
     if (count(b.iso, b.dow, a[field]) + 1 > ceSameDowMax(b.dow)) continue;
@@ -568,12 +575,34 @@ function ceBackupDows(cfg) {
  * rotations  : { sermon: [], satSermon: [], backup: [], holidaySermon: [], usher: [] }
  * exceptions : [{ name, start, end, role }]
  *
- * 반환: { byIso: { 'YYYY-MM-DD': {...} }, dawnDays: [...], backupDays: [...], usherWeeks: [...] }
+ * 반환: { byIso: { 'YYYY-MM-DD': {...} }, dawnDays: [...], backupDays: [...], usherWeeks: [...],
+ *         monthStart: { 'YYYY-MM': 그 달 시작 자리 }, ptrAt: opts.snapAt 날의 자리 (없으면 null) }
  */
-function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr) {
+function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr, opts) {
   var anchor = ceParseIso(cfg.anchor);
   var ex = exceptions || [];
   var rot = rotations || {};
+
+  /* 이미 있는 달을 다시 만들 때 쓰는 것들 (보통은 비어 있습니다).
+     fixed  : { from, cut, preacher: {iso: 이름}, notes: {iso: 메모}, backup: {주 시작: [이름]},
+               usher: {주 시작: [이름]} } — from~cut 날짜는 지금 표에 적힌 이름 그대로 둡니다.
+              그날들은 순번을 쓰지 않고, 같은 요일 정리에서도 건드리지 않습니다.
+     resume : { iso, ptr: {명단: 자리} } — iso 날부터 이 자리에서 잇습니다.
+     snapAt : 이 날에 이르렀을 때의 자리를 ptrAt 으로 적어 돌려줍니다. */
+  opts = opts || {};
+  var fx = opts.fixed || null;
+  var rs = opts.resume || null;
+  var rsDone = false;
+  var rsUsherDone = false;
+  var snapAt = opts.snapAt || '';
+  var ptrAt = null;
+  function isFixedDay(iso) {
+    return !!(fx && iso >= fx.from && iso <= fx.cut);
+  }
+  function fixedHas(box, key) {
+    return !!(fx && fx[box] && Object.prototype.hasOwnProperty.call(fx[box], key));
+  }
+  var lockedWeek = {};
 
   var dawnDows = cfg.dawnDows && cfg.dawnDows.length ? cfg.dawnDows : [1, 2, 3, 4, 5, 6];
   var satDows = cfg.satDows && cfg.satDows.length ? cfg.satDows : [6];
@@ -690,6 +719,23 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr) {
     var dow = d.getUTCDay();
     crossMonth(iso);
 
+    if (snapAt && !ptrAt && iso >= snapAt) {
+      ptrAt = {};
+      for (var sk in ptr) {
+        if (Object.prototype.hasOwnProperty.call(ptr, sk) && sk !== 'usher') ptrAt[sk] = ptr[sk];
+      }
+    }
+    if (rs && !rsDone && iso >= rs.iso) {
+      for (var rk in rs.ptr) {
+        if (Object.prototype.hasOwnProperty.call(rs.ptr, rk) && rk !== 'usher' &&
+            Object.prototype.hasOwnProperty.call(ptr, rk) && rs.ptr[rk] !== undefined) {
+          ptr[rk] = rs.ptr[rk];
+        }
+      }
+      rsDone = true;
+    }
+    var locked = isFixedDay(iso);
+
     if (dawnDows.indexOf(dow) >= 0) {
       var sermonKey = groupFor(dow, 'sermon', 'satSermon');
 
@@ -701,8 +747,14 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr) {
       // '빈칸' 으로 잡은 날은 휴일 명단도 쓰지 않고 그냥 비웁니다.
       if (holSermon) sermonKey = 'holidaySermon';
 
-      var preacher = (blankSermon || (holSermon && !has('holidaySermon')))
-        ? '' : take(sermonKey, iso, CE_ROLE.SERMON);
+      var preacher;
+      if (locked) {
+        // 이미 지난 날: 지금 표에 적힌 그대로. 순번은 쓰지 않습니다.
+        preacher = String(fx.preacher && fx.preacher[iso] != null ? fx.preacher[iso] : '').trim();
+      } else {
+        preacher = (blankSermon || (holSermon && !has('holidaySermon')))
+          ? '' : take(sermonKey, iso, CE_ROLE.SERMON);
+      }
 
       dawnDays.push({
         iso: iso,
@@ -710,10 +762,12 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr) {
         preacher: preacher,
         offSermon: offSermon,
         blankSermon: blankSermon,
+        locked: locked,
+        dowNoteSermon: locked && fx.notes && fx.notes[iso] ? fx.notes[iso] : '',
         // 명단 자체가 비어 있으면 빈칸이 당연하므로 알리지 않습니다.
         // '빈칸' 으로 잡은 날도 비어 있는 것이 맞으므로 알리지 않습니다.
-        // 명단은 있는데 전원 예외라 못 채운 경우만 표시합니다.
-        gapSermon: !blankSermon && !preacher && has(sermonKey),
+        // 명단은 있는데 전원 예외라 못 채운 경우만 표시합니다. (이미 지난 날은 알리지 않습니다)
+        gapSermon: !locked && !blankSermon && !preacher && has(sermonKey),
         smGroup: sermonKey,
         // 같은 요일 정리는 평일끼리만 봅니다. 휴일·토요일은 명단이 따로 돕니다.
         swapGroup: offSermon ? 'holiday'
@@ -723,7 +777,15 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr) {
 
     if (backupDows.indexOf(dow) >= 0) {
       var bWeek = ceWeekStart(iso);
-      if (!backupWeek[bWeek]) backupWeek[bWeek] = pickBackupWeek(iso);
+      if (!backupWeek[bWeek]) {
+        // 그 주 첫 기도 백업 날이 이미 지났으면 그 주 두 사람은 지금 표 그대로 둡니다.
+        if (locked && fixedHas('backup', bWeek)) {
+          backupWeek[bWeek] = (fx.backup[bWeek] || []).slice();
+          lockedWeek[bWeek] = true;
+        } else {
+          backupWeek[bWeek] = pickBackupWeek(iso);
+        }
+      }
       var blankBackup = ceIsBlank(iso, CE_ROLE.BACKUP, ex);
       var offBackup = blankBackup || ceIsHoliday(iso, CE_ROLE.BACKUP, ex);
       var backupNames = offBackup ? [] : backupWeek[bWeek].slice();
@@ -731,7 +793,8 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr) {
         iso: iso, dow: dow,
         backups: backupNames, backup: backupNames.join(CE_NAME_JOIN),
         offBackup: offBackup, blankBackup: blankBackup,
-        gapBackup: !offBackup && has('backup') && backupNames.length < CE_SPECIAL_PER_DAY
+        locked: !!lockedWeek[bWeek],
+        gapBackup: !lockedWeek[bWeek] && !offBackup && has('backup') && backupNames.length < CE_SPECIAL_PER_DAY
       });
     }
 
@@ -777,6 +840,21 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr) {
       if (!monthStart[uym]) monthStart[uym] = {};
       monthStart[uym].usher = { idx: ptr.usher, last: lastUsed.usher || '' };
     }
+    if (snapAt && uw.iso >= snapAt) {
+      if (!ptrAt) ptrAt = {};
+      if (ptrAt.usher === undefined) ptrAt.usher = ptr.usher;
+    }
+    if (rs && !rsUsherDone && uw.iso >= rs.iso) {
+      if (rs.ptr && rs.ptr.usher !== undefined) ptr.usher = rs.ptr.usher;
+      rsUsherDone = true;
+    }
+    if (isFixedDay(uw.iso) && fixedHas('usher', ceWeekStart(uw.iso))) {
+      // 이미 지난 주: 지금 표에 적힌 그대로. 순번은 쓰지 않습니다.
+      uw.ushers = (fx.usher[ceWeekStart(uw.iso)] || []).slice();
+      uw.gapUsher = false;
+      uw.locked = true;
+      continue;
+    }
     uw.busy = busyInWeek[ceWeekStart(uw.iso)] || [];
     // 현관안내는 그 주 수요일·토요일(기도 백업 요일)을 함께 맡으므로,
     // 그중 하루라도 빠지는 사람은 그 주를 건너뜁니다 (차례는 다음 바퀴에 돌아옵니다).
@@ -801,6 +879,7 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr) {
         offSermon: false, offBackup: false, offUsher: false,
         blankSermon: false, blankBackup: false,
         gapSermon: false, gapBackup: false, gapUsher: false,
+        locked: false, lockedBackup: false, lockedUsher: false,
         dowNoteSermon: '', dowWarnSermon: '', dowSkipSermon: ''
       };
     }
@@ -818,6 +897,7 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr) {
     cell.dowNoteSermon = day.dowNoteSermon || '';
     cell.dowWarnSermon = day.dowWarnSermon || '';
     cell.dowSkipSermon = day.dowSkipSermon || '';
+    cell.locked = !!day.locked;
   }
   for (i = 0; i < backupDays.length; i++) {
     var bd = backupDays[i];
@@ -827,6 +907,7 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr) {
     bc.offBackup = !!bd.offBackup;
     bc.blankBackup = !!bd.blankBackup;
     bc.gapBackup = !!bd.gapBackup;
+    bc.lockedBackup = !!bd.locked;
   }
   for (i = 0; i < usherWeeks.length; i++) {
     var uw = usherWeeks[i];
@@ -834,11 +915,13 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr) {
     uc.ushers = uw.ushers;
     uc.offUsher = !!uw.offUsher;
     uc.gapUsher = !!uw.gapUsher;
+    uc.lockedUsher = !!uw.locked;
   }
 
   return {
     byIso: byIso, dawnDays: dawnDays, backupDays: backupDays, usherWeeks: usherWeeks,
-    monthStart: monthStart
+    monthStart: monthStart,
+    ptrAt: ptrAt
   };
 }
 
@@ -1026,6 +1109,11 @@ function ceSS() {
 
 function ceTz() {
   return ceSS().getSpreadsheetTimeZone();
+}
+
+/** 오늘 날짜 'YYYY-MM-DD' (스프레드시트 시간대 기준) */
+function ceTodayIso() {
+  return Utilities.formatDate(new Date(), ceTz(), 'yyyy-MM-dd');
 }
 
 /** 시트를 가져오고, 없으면 만듭니다. */
@@ -1306,7 +1394,9 @@ function ceRoleLabel(role) {
 /* 여기에 넣어 두고 새 달 내용을 꺼내 옵니다.                           */
 /* ------------------------------------------------------------------ */
 
-var CE_STORE = { SHOWN_LABEL_COL: 5, SHOWN_VALUE_COL: 6 };
+var CE_STORE = { SHOWN_LABEL_COL: 5, SHOWN_VALUE_COL: 6, WARN_COL: 8 };
+var CE_STORE_WARNING = '※ [' + CE_TAB.CALENDAR + '] 에 적은 빠지는 사람 기록을 달마다 모아 두는 곳입니다. ' +
+  '이 탭을 지우거나 고치면 적어 둔 기록이 사라집니다.';
 
 function ceStoreSheet() {
   var sh = ceSheet(CE_TAB.STORE, true);
@@ -1314,8 +1404,27 @@ function ceStoreSheet() {
     sh.getRange(1, 1, 1, 3).setValues([['날짜', '이름', '역할']]).setFontWeight('bold');
     sh.getRange(1, CE_STORE.SHOWN_LABEL_COL).setValue('표시중인달').setFontWeight('bold');
   }
+  if (String(sh.getRange(1, CE_STORE.WARN_COL).getValue()) !== CE_STORE_WARNING) {
+    sh.getRange(1, CE_STORE.WARN_COL).setValue(CE_STORE_WARNING).setFontColor('#cc0000').setFontWeight('bold');
+  }
+  ceProtectStore(sh);
   sh.hideSheet();
   return sh;
+}
+
+/**
+ * 저장 탭에 '수정 전에 경고' 보호를 걸어 둡니다. 손으로 고치거나 지우려 하면 구글 시트가 한 번 묻습니다.
+ * 스크립트가 쓰는 것은 막지 않습니다. 보호를 걸 수 없는 경우(권한 등)는 그냥 넘어갑니다.
+ */
+function ceProtectStore(sh) {
+  try {
+    var type = SpreadsheetApp.ProtectionType.SHEET;
+    var list = sh.getProtections(type) || [];
+    if (list.length) return;
+    sh.protect().setDescription('달력(예외자) 기록 — 지우지 마세요').setWarningOnly(true);
+  } catch (err) {
+    // 보호를 못 걸어도 기록은 그대로 됩니다.
+  }
 }
 
 /** 달력이 지금 어느 달을 그려 놓고 있는지 (B1 값이 아니라, 마지막으로 그린 달) */
@@ -1328,6 +1437,13 @@ function ceStoreGetShownMonth() {
 function ceStoreSetShownMonth(year, month) {
   var sh = ceStoreSheet();
   sh.getRange(1, CE_STORE.SHOWN_VALUE_COL).setNumberFormat('@').setValue(ceFormatYearMonth(year, month));
+}
+
+/** 달력을 새로 그리는 동안은 '어느 달인지 모름' 으로 둡니다. (도중에 멈추면 반쯤 그린 달력을 저장하지 않게) */
+function ceStoreClearShownMonth() {
+  var sh = ceSheet(CE_TAB.STORE, false);
+  if (!sh) return;
+  sh.getRange(1, CE_STORE.SHOWN_VALUE_COL).setValue('');
 }
 
 function ceReadStoredExceptions() {
@@ -1558,6 +1674,9 @@ function ceSaveCalendar() {
  */
 function ceRenderCalendar(year, month) {
   ceSaveCalendar();               // 보고 있던 달의 내용을 먼저 넣어 둡니다
+  // 다 그릴 때까지는 '어느 달인지 모름' 으로 둡니다. 도중에 멈추면(시간 초과 등)
+  // 반쯤 그린 달력이 그 전 달 내용으로 저장되어 그 달 기록이 지워지는 일을 막습니다.
+  ceStoreClearShownMonth();
 
   var sh = ceSheet(CE_TAB.CALENDAR, true);
   var weeks = ceCalendarWeeks(year, month);
@@ -1682,8 +1801,15 @@ function ceMonthSheetName(year, month) {
 /**
  * 배정을 계산해서 'YYYY-MM' 시트에 씁니다. 시트가 있으면 덮어씁니다.
  * 저장된 순번 없이 기준일부터 매번 새로 계산하므로, 몇 번을 돌려도 결과가 같습니다.
+ *
+ * opts (메뉴에서 만들 때 씁니다. 비워 두면 예전처럼 그냥 새로 씁니다)
+ *   keepUntil : 'YYYY-MM-DD'. 그 달 시트가 이미 있으면 이 날짜까지는 표에 적힌 이름을
+ *               그대로 두고, 그 다음 날부터 이어서 배정합니다 (보통 오늘).
+ *   confirm   : function(바뀌는 칸 목록, 정보) -> true/false. 이미 있는 표에서 이름이
+ *               바뀌는 칸이 있으면 쓰기 전에 묻습니다. false 면 아무것도 쓰지 않습니다.
  */
-function ceGenerateMonth(year, month) {
+function ceGenerateMonth(year, month, opts) {
+  opts = opts || {};
   ceRenameLegacyTabs();           // 예전 이름의 탭이 있으면 먼저 바꿔 둡니다
   ceRemoveQtTab();                // 예전 '생명의 삶' 탭이 남아 있으면 지웁니다
   try {
@@ -1693,6 +1819,16 @@ function ceGenerateMonth(year, month) {
   }
   ceSaveCalendar();               // 달력에 적어만 두고 아직 안 넘긴 내용까지 반영
 
+  // 한 번 만드는 동안 같은 시트를 여러 번 읽지 않도록 읽은 것을 잠깐 모아 둡니다.
+  ceCellsCache = {};
+  try {
+    return ceGenerateMonthInner(year, month, opts);
+  } finally {
+    ceCellsCache = null;
+  }
+}
+
+function ceGenerateMonthInner(year, month, opts) {
   var cfg = ceReadConfig();
   var rot = ceReadRotations();
   if (!rot.sermon.length) throw new Error('"' + CE_TAB.ROTATION + '" 탭의 [설교] 명단이 비어 있습니다.');
@@ -1720,16 +1856,32 @@ function ceGenerateMonth(year, month) {
 
   // 격자보다 한 달 더 계산합니다. 마지막 주 겹침이 구간 밖을 못 봐서
   // 같은 날짜가 달마다 달라지는 일을 막습니다. 그리는 것은 격자 범위만입니다.
-  var sched = ceBuildSchedule(cfg, rot, ex, grid.buildEndIso || grid.endIso, starts);
-  ceWriteMonthSheet(year, month, grid, sched, cfg, rot);
+  var buildEnd = grid.buildEndIso || grid.endIso;
+  var existing = ceReadMonthCells(thisYm);
+  // 이미 있는 표를 다시 만들 때는 지난 날짜를 표에 적힌 그대로 둡니다.
+  var keep = ceKeepPlan(year, month, cfg, rot, ex, starts, buildEnd, opts.keepUntil, existing);
+  var sched = ceBuildSchedule(cfg, rot, ex, buildEnd, starts,
+    keep ? { fixed: keep.fixed, resume: keep.resume } : null);
 
   var sheetName = ceMonthSheetName(year, month);
+  var nb = ceNeighbourCells(year, month, grid);
+  if (opts.confirm && existing) {
+    var changes = ceChangedCells(thisYm, grid, sched, cfg, existing, opts.keepUntil);
+    if (changes.length && !opts.confirm(changes, { sheetName: sheetName, keep: keep })) {
+      return { cancelled: true, sheetName: sheetName, warnings: [], notes: [] };
+    }
+  }
+
+  ceWriteMonthSheet(year, month, grid, sched, cfg, rot, nb);
   ceOrderTabs(sheetName);
 
   return {
     sheetName: sheetName,
     warnings: ceCollectWarnings(grid, sched, cfg),
-    notes: ceFallbackNotes(rot, cfg)
+    notes: ceKeepNotes(keep, thisYm)
+      .concat(ceMissingPrevNotes(year, month, cfg))
+      .concat(ceCalendarStateNotes())
+      .concat(ceFallbackNotes(rot, cfg))
       .concat(ceHolidayListNotes(rot, sched, grid))
       .concat(ceSameDowHintNotes(sched, grid))
       .concat(ceUnknownNameNotes(rot, ex, grid))
@@ -1738,6 +1890,208 @@ function ceGenerateMonth(year, month) {
       .concat(cePastMonthNotes(year, month))
       .concat(ceRestartNotes(year, month, cfg))
   };
+}
+
+/* 배정표 한 번 만드는 동안만 쓰는, 이미 읽은 월별 시트 모음 (ceReadMonthCells) */
+var ceCellsCache = null;
+
+/**
+ * 이미 있는 달을 다시 만들 때, keepUntil(보통 오늘)까지는 표에 적힌 이름을 그대로 둘 계획을 세웁니다.
+ * 이미 선 사람을 지금 명단으로 다시 계산해 바꿔 버리면, 누가 섰는지 기록이 사라지고
+ * 다음 달도 그 바뀐 기록을 이어 가기 때문입니다.
+ *
+ *  - 그대로 두는 것: 그 날짜까지의 설교자(칸 메모 포함), 첫 기도 백업 날이 지난 주의 기도 백업
+ *    두 사람, 수요일이 지난 주의 현관안내
+ *  - 그 다음 날부터는 그대로 둔 이름에 이어서 돕니다. 표가 계산과 같으면(손으로 순서만 바꿨어도)
+ *    계산한 순번 그대로, 다르면(명단이 바뀌었거나 다른 사람이 섰으면) 마지막에 선 사람 다음부터.
+ *  - 같은 요일 때문에 맞바꾼 두 날 사이에서 자르면 한 사람이 빠지거나 두 번 서므로,
+ *    걸쳐 있으면 맞바꾼 날까지 그대로 둡니다.
+ *  - 리셋한 달인데 지금 표가 리셋 전에 만든 것이면 맨 위부터 새로 씁니다 (그러라고 누른 리셋이므로).
+ *
+ * 반환: null (그대로 둘 것 없음) 또는 { cut, fixed, resume }
+ */
+function ceKeepPlan(year, month, cfg, rot, ex, starts, buildEnd, keepUntil, cells) {
+  if (!keepUntil || !cells) return null;
+  var ym = ceFormatYearMonth(year, month);
+  var first = ym + '-01';
+  var last = ceIso(ceMakeDate(year, month + 1, 0));
+  if (keepUntil < first) return null;
+  if (cfg.restartYm === ym && !cells.restartMade) return null;
+
+  var cut = keepUntil < last ? keepUntil : last;
+  var pairs = cells.swapPairs || [];
+  var moved = true;
+  while (moved) {
+    moved = false;
+    for (var p = 0; p < pairs.length; p++) {
+      var lo = pairs[p][0] < pairs[p][1] ? pairs[p][0] : pairs[p][1];
+      var hi = pairs[p][0] < pairs[p][1] ? pairs[p][1] : pairs[p][0];
+      if (lo >= first && lo <= cut && hi > cut && hi <= last) { cut = hi; moved = true; }
+    }
+  }
+  var next = ceIso(ceAddDays(ceParseIso(cut), 1));
+
+  // 지금 명단으로 계산한 것 (그대로 둔 날들과 비교하고, 계산대로 이을 때 쓸 자리)
+  var expected = ceBuildSchedule(cfg, rot, ex, buildEnd, starts, { snapAt: next });
+
+  var fixed = { from: first, cut: cut, preacher: {}, notes: {}, backup: {}, usher: {} };
+  var i;
+  for (i = 0; i < expected.dawnDays.length; i++) {
+    var d = expected.dawnDays[i];
+    if (d.iso < first || d.iso > cut) continue;
+    var c = cells.days[d.iso];
+    fixed.preacher[d.iso] = c ? c.preacher : '';
+    fixed.notes[d.iso] = ceKeptNote(cells.notes && cells.notes[d.iso]);
+  }
+  var weeks = ceBackupWeeks(expected);
+  for (i = 0; i < weeks.length; i++) {
+    var wk = weeks[i];
+    if (wk.owner !== ym || wk.days[0].iso < first || wk.days[0].iso > cut) continue;
+    var pair = [];
+    for (var j = 0; j < wk.days.length; j++) {
+      var got = cells.days[wk.days[j].iso];
+      if (got && got.subs && got.subs.length) { pair = got.subs.slice(); break; }
+    }
+    fixed.backup[wk.week] = pair;
+  }
+  for (i = 0; i < expected.usherWeeks.length; i++) {
+    var uw = expected.usherWeeks[i];
+    if (uw.iso < first || uw.iso > cut) continue;
+    fixed.usher[ceWeekStart(uw.iso)] = (cells.ushers[ceWeekStart(uw.iso)] || []).slice();
+  }
+
+  var served = ceServedFromCells(ym, cells, expected, false, cut);
+  var ordered = ceServedFromCells(ym, cells, expected, true, cut);
+  var wanted = ceServedFromCells(ym, ceCellsFromSchedule(ym, expected), expected, false, cut);
+  var ptr = ceChoosePointers(rot, served, ordered, wanted, expected.ptrAt || {});
+
+  return { cut: cut, fixed: fixed, resume: { iso: next, ptr: ptr } };
+}
+
+/* 다시 그리면 저절로 다시 붙는 메모. 그대로 둔 칸의 메모에서는 빼고 옮깁니다. */
+var CE_GENERATED_NOTES = ['휴일 — 직접 입력하세요', '빈칸 — 직접 입력하세요', '배정할 사람이 없습니다 (전원 예외)'];
+
+/** 그대로 두는 설교자 칸의 메모: 순서 바꿈 기록이나 손으로 적은 메모는 남기고, 저절로 붙는 표시는 뺍니다. */
+function ceKeptNote(note) {
+  var lines = String(note == null ? '' : note).split('\n');
+  var kept = [];
+  for (var i = 0; i < lines.length; i++) {
+    var t = lines[i].trim();
+    if (!t || CE_GENERATED_NOTES.indexOf(t) >= 0) continue;
+    if (t.indexOf('이상입니다 (바꿀 상대를 찾지 못했습니다') >= 0) continue;   // 지난 날 경고
+    kept.push(lines[i]);
+  }
+  return kept.join('\n');
+}
+
+/**
+ * 표에서 이름이 바뀌는 칸을 사람이 읽는 줄로 모읍니다. (이미 있는 표를 새로 쓰기 전에 묻는 데 씁니다)
+ * 이 표가 정하는 칸만 봅니다: 이 달 날짜의 설교자, 이 달 몫인 주의 기도 백업·현관안내.
+ */
+function ceChangedCells(ym, grid, sched, cfg, old, todayIso) {
+  var out = [];
+  function key(v) { return ceSplitNames(v).join(', '); }
+  function show(v) { return key(v) || '(빈칸)'; }
+  for (var w = 0; w < grid.weeks.length; w++) {
+    var week = grid.weeks[w];
+    var owner = ceUsherOwnerMonth(week, cfg);
+    for (var c = 0; c < CE_OUT.COLS; c++) {
+      var cell = week[c];
+      var a = sched.byIso[cell.iso];
+      if (!cell.inMonth || !a) continue;
+      var tag = ceShortDay(cell.iso) + '(' + CE_DOW_NAMES[cell.dow] + ')';
+      var past = todayIso && cell.iso <= todayIso ? '   ← 지난 날짜' : '';
+      var o = old.days[cell.iso] || { preacher: '', subs: [] };
+      if (key(o.preacher) !== key(a.preacher || '')) {
+        out.push(tag + ' 설교자: ' + show(o.preacher) + ' → ' + show(a.preacher || '') + past);
+      }
+      if (owner !== ym) continue;
+      var slot = ceSpecialSlot(cell.dow, a, cfg);
+      if (!slot.label) continue;
+      var before = (o.subs || []).join(', ');
+      var after = slot.names.join(', ');
+      if (key(before) !== key(after)) out.push(tag + ' 기도 백업: ' + show(before) + ' → ' + show(after) + past);
+    }
+    if (owner !== ym) continue;
+    var first = ceBackupDows(cfg)[0];
+    for (var k = 0; k < week.length; k++) {
+      if (week[k].dow !== first) continue;
+      var info = sched.byIso[week[k].iso] || {};
+      var was = (old.ushers[week[0].iso] || []).join(', ');
+      var now = (info.ushers || []).join(', ');
+      if (key(was) !== key(now)) {
+        out.push(ceShortDay(week[k].iso) + ' 주 현관안내: ' + show(was) + ' → ' + show(now) +
+          (todayIso && week[k].iso <= todayIso ? '   ← 지난 날짜' : ''));
+      }
+    }
+  }
+  return out;
+}
+
+/** 지난 날짜를 그대로 두었으면 알려 줍니다. */
+function ceKeepNotes(keep, ym) {
+  if (!keep) return [];
+  var parts = ym.split('-');
+  var last = ceIso(ceMakeDate(Number(parts[0]), Number(parts[1]) + 1, 0));
+  var tail = ' 지난 날짜까지 지금 명단으로 새로 계산하려면 [' + ym + '] 시트를 지운 뒤 다시 만드세요.';
+  if (keep.cut >= last) {
+    return ['[' + ym + '] 은 이미 지난 달이라 표에 적힌 이름은 그대로 두고 모양만 새로 그렸습니다.' + tail];
+  }
+  return [ceShortDay(keep.cut) + ' 까지는 지금 표에 적힌 이름을 그대로 두고, 그 다음 날부터 이어서 배정했습니다.' + tail];
+}
+
+/**
+ * 지난달 표를 못 찾아 계산으로 이어 갔으면 알려 줍니다.
+ * (지난달 시트 이름을 바꾸거나 지우면, 명단이 그 사이 바뀐 경우 시작하는 사람이 크게 달라집니다)
+ * 처음 쓰기 시작한 달처럼 앞선 표가 하나도 없으면 알리지 않습니다.
+ */
+function ceMissingPrevNotes(year, month, cfg) {
+  var ym = ceFormatYearMonth(year, month);
+  if (cfg.restartYm === ym) return [];
+  var prev = ceFormatYearMonth(month === 1 ? year - 1 : year, month === 1 ? 12 : month - 1);
+  if (prev < cfg.anchor.slice(0, 7)) return [];
+  // 지난달이 리셋한 달이면 그 표가 없어도 맨 위부터 돈 것으로 보고 이으므로 알릴 것이 없습니다.
+  if (cfg.restartYm && prev === cfg.restartYm && !ceSheet(prev, false)) return [];
+
+  if (ceSheet(prev, false)) {
+    if (ceReadMonthCells(prev)) return [];
+    return ['지난달 [' + prev + '] 표의 모양이 달라져(줄·열을 끼워 넣거나 지움) 이름을 읽지 못했습니다. ' +
+      '그래서 그 앞 표나 로테이션 시작일부터 계산해서 이어 갔습니다. 지난달 표를 되돌리거나 ' +
+      '다시 만든 뒤 이 달을 다시 만들어 주세요.'];
+  }
+
+  var older = false;
+  var similar = [];
+  var sheets = ceSS().getSheets();
+  for (var i = 0; i < sheets.length; i++) {
+    var name = sheets[i].getName();
+    if (ceIsMonthSheetName(name) && name < prev) older = true;
+    if (!ceIsMonthSheetName(name) && name.indexOf(prev) >= 0) similar.push(name);
+  }
+  if (!older && !similar.length) return [];
+  if (similar.length) {
+    return ['지난달 [' + prev + '] 표를 찾지 못해 계산으로 이어 갔습니다. [' + similar.join('], [') +
+      '] 시트가 지난달 표라면 이름을 [' + prev + '] 로 되돌린 뒤 이 달을 다시 만들어 주세요.'];
+  }
+  return ['지난달 [' + prev + '] 표를 찾지 못해 그 앞 표나 로테이션 시작일부터 계산해서 이어 갔습니다. ' +
+    '지난달 표 이름을 바꾸셨거나 지우셨다면 되돌린 뒤 이 달을 다시 만들어 주세요.'];
+}
+
+/** 달력 탭의 연월 칸과 실제로 그려진 달이 어긋나 있으면 알려 줍니다. */
+function ceCalendarStateNotes() {
+  if (!ceSheet(CE_TAB.CALENDAR, false)) return [];
+  var shown = ceStoreGetShownMonth();
+  var picked = ceCalendarYearMonth();
+  if (!shown) {
+    return ['[' + CE_TAB.CALENDAR + '] 가 다 그려지지 않은 채로 남아 있습니다. 연월 칸에서 달을 다시 골라 주세요.'];
+  }
+  if (picked && (picked.year !== shown.year || picked.month !== shown.month)) {
+    return ['[' + CE_TAB.CALENDAR + '] 연월 칸은 ' + ceFormatYearMonth(picked.year, picked.month) +
+      ' 인데 그려져 있는 달력은 ' + ceFormatYearMonth(shown.year, shown.month) + ' 입니다. ' +
+      '달력에 적힌 이름은 ' + ceFormatYearMonth(shown.year, shown.month) + ' 날짜로 넣었습니다. ' +
+      '연월 칸에서 달을 다시 골라 달력을 새로 그린 뒤 확인해 주세요.'];
+  }
+  return [];
 }
 
 /** 리셋한 달이면 맨 위부터 시작했다고 알려 줍니다. */
@@ -1800,7 +2154,7 @@ function ceHolidayListNotes(rot, sched, grid) {
     if (!Object.prototype.hasOwnProperty.call(sched.byIso, iso)) continue;
     if (iso.slice(0, 7) !== ym) continue;          // 앞뒤 달 날짜는 그 달 표에서 알립니다
     var a = sched.byIso[iso];
-    if (a.offSermon && !a.blankSermon) needSermon = true;
+    if (a.offSermon && !a.blankSermon && !a.locked) needSermon = true;
   }
   if (needSermon && !(rot.holidaySermon || []).length) {
     return ['[휴일(설교)] 명단이 비어 있어 휴일 설교자 칸을 비워 두었습니다.'];
@@ -1848,6 +2202,7 @@ function ceSwapSummaryNotes(sched, grid) {
   for (var i = 0; i < sched.dawnDays.length; i++) {
     var d = sched.dawnDays[i];
     if (d.iso.slice(0, 7) !== ym) continue;        // 앞뒤 달 날짜는 그 달 표에서 알립니다
+    if (d.locked) continue;                        // 표 그대로 둔 지난 날짜는 이미 알렸습니다
     // 맞바꾼 두 날 모두 메모가 붙으므로, 옮긴 쪽만 셉니다.
     if (d.dowNoteSermon && d.dowNoteSermon.indexOf('번째라') > 0) {
       moved.push(ceShortDay(d.iso) + '(' + CE_DOW_NAMES[d.dow] + ')');
@@ -1929,30 +2284,58 @@ function ceStartsFromSheets(year, month, cfg, rot, ex, memo) {
     var ordered = cells ? ceServedFromCells(ym, cells, expected, true) : {};
     var wanted = ceServedFromCells(ym, ceCellsFromSchedule(ym, expected), expected);
     var engineNext = expected.monthStart[nextYm] || {};
-
-    var starts = {};
-    var key;
-    for (key in rot) {
-      if (!Object.prototype.hasOwnProperty.call(rot, key)) continue;
-      var mine = served[key] || [];
-      var calc = wanted[key] || [];
-      var cont = engineNext[key] ? engineNext[key].idx : undefined;
-      if (!mine.length || (calc.length && mine[mine.length - 1] === calc[calc.length - 1])) {
-        // 표의 마지막 사람이 계산과 같으면 계산된 순번을 그대로 잇습니다.
-        if (cont !== undefined) starts[key] = cont;
-        continue;
-      }
-      // 명단이 바뀌었거나 손으로 고친 경우: 표의 마지막 사람 다음 사람부터
-      var at = ceStartAfterServed(rot[key] || [], ordered[key] || mine);
-      if (at >= 0) starts[key] = at;
-      else if (cont !== undefined) starts[key] = cont;
+    var enginePtr = {};
+    for (var ek in engineNext) {
+      if (Object.prototype.hasOwnProperty.call(engineNext, ek) && engineNext[ek]) enginePtr[ek] = engineNext[ek].idx;
     }
+
+    var starts = ceChoosePointers(rot, served, ordered, wanted, enginePtr);
     result = {};
     result[nextYm] = starts;
     break;
   }
   memo[target] = result;
   return result;
+}
+
+/**
+ * 표에 실제로 선 사람들을 보고 명단마다 어디서부터 이을지 정합니다.
+ *   served  : 표에 적힌 순서 그대로 / ordered : 같은 요일 맞바꿈을 되돌린 순서
+ *   wanted  : 지금 명단으로 계산한 순서 / enginePtr : 계산대로 이을 때의 자리
+ *
+ *  - 표가 계산과 같으면 계산된 순번을 그대로 잇습니다. 마지막 사람만 같거나,
+ *    선 사람들은 같고 순서만 다르면(손으로 날짜를 맞바꾼 경우) 같은 것으로 봅니다.
+ *    그래야 달 끝 날짜를 손으로 맞바꿔도 다음 달에 한 사람이 또 서거나 밀리지 않습니다.
+ *  - 명단이 바뀌었거나 다른 사람이 섰으면, 표의 마지막 사람 다음 사람부터 잇습니다.
+ */
+function ceChoosePointers(rot, served, ordered, wanted, enginePtr) {
+  var out = {};
+  for (var key in rot) {
+    if (!Object.prototype.hasOwnProperty.call(rot, key)) continue;
+    var mine = served[key] || [];
+    var calc = wanted[key] || [];
+    var cont = enginePtr[key];
+    if (!mine.length || (calc.length && mine[mine.length - 1] === calc[calc.length - 1]) ||
+        ceSameNames(mine, calc)) {
+      if (cont !== undefined) out[key] = cont;
+      continue;
+    }
+    var at = ceStartAfterServed(rot[key] || [], ordered[key] || mine);
+    if (at >= 0) out[key] = at;
+    else if (cont !== undefined) out[key] = cont;
+  }
+  return out;
+}
+
+/** 두 이름 목록이 순서만 다르고 같은 사람들인지 */
+function ceSameNames(a, b) {
+  if (!a || !b || a.length !== b.length || !a.length) return false;
+  var x = a.slice().sort();
+  var y = b.slice().sort();
+  for (var i = 0; i < x.length; i++) {
+    if (x[i] !== y[i]) return false;
+  }
+  return true;
 }
 
 /**
@@ -2005,8 +2388,9 @@ function ceCellsFromSchedule(ym, sched) {
 /**
  * 지난달 시트에 적힌 이름을 명단별로 날짜 순서대로 모읍니다.
  * '빈칸' 으로 잡은 날은 손으로 적은 이름일 수 있어 세지 않습니다.
+ * until('YYYY-MM-DD')을 주면 그 날까지만 셉니다 (기도 백업·현관안내는 그 주 첫날 기준).
  */
-function ceServedFromCells(ym, cells, sched, undoSwaps) {
+function ceServedFromCells(ym, cells, sched, undoSwaps, until) {
   var served = {};
   // undoSwaps: 표 메모에 적힌 '순서 바꿈' 을 거꾸로 되돌려, 순번대로 선 순서를 봅니다.
   var preacherAt = {};
@@ -2044,6 +2428,7 @@ function ceServedFromCells(ym, cells, sched, undoSwaps) {
   for (i = 0; i < sched.dawnDays.length; i++) {
     d = sched.dawnDays[i];
     if (d.iso.slice(0, 7) !== ym) continue;
+    if (until && d.iso > until) continue;
     if (preacherAt[d.iso] === undefined) continue;
     if (!d.blankSermon) add(d.smGroup, ceSplitNames(preacherAt[d.iso]));
   }
@@ -2052,6 +2437,7 @@ function ceServedFromCells(ym, cells, sched, undoSwaps) {
   var weeks = ceBackupWeeks(sched);
   for (i = 0; i < weeks.length; i++) {
     if (weeks[i].owner !== ym) continue;
+    if (until && weeks[i].days[0].iso > until) continue;
     for (var j = 0; j < weeks[i].days.length; j++) {
       d = weeks[i].days[j];
       if (d.offBackup) continue;
@@ -2062,15 +2448,15 @@ function ceServedFromCells(ym, cells, sched, undoSwaps) {
   for (i = 0; i < sched.usherWeeks.length; i++) {
     var w = sched.usherWeeks[i];
     if (w.iso.slice(0, 7) !== ym || w.offUsher) continue;
+    if (until && w.iso > until) continue;
     add('usher', cells.ushers[ceWeekStart(w.iso)] || []);
   }
   return served;
 }
 
 /**
- * 이미 더 뒤 달 시트가 있는 상태에서 지난달을 다시 만들면 알려 줍니다.
- * 그 달이 시작하는 사람은 그 앞 달 표를 따르지만, 그 뒤로는 지금 명단으로
- * 새로 계산되므로 전에 뽑아 두신 표와 달라질 수 있습니다.
+ * 이미 더 뒤 달 시트가 있는 상태에서 이 달을 다시 만들면 알려 줍니다.
+ * 뒤 달은 이 달 표에 이어서 만든 것이라, 이 달 끝 쪽 이름이 바뀌었으면 뒤 달 시작도 달라져야 합니다.
  */
 function cePastMonthNotes(year, month) {
   var mine = ceFormatYearMonth(year, month);
@@ -2079,8 +2465,8 @@ function cePastMonthNotes(year, month) {
     var name = sheets[i].getName();
     if (ceIsMonthSheetName(name) && name > mine) {
       return ['이 달보다 뒤 달(' + name + ') 시트가 이미 있습니다. ' +
-        '지난달을 다시 만들면 그 달 안쪽은 지금 명단으로 새로 계산되니, ' +
-        '전에 뽑아 두신 표와 달라진 곳이 없는지 확인해 주세요.'];
+        '뒤 달은 이 달 표에 이어서 만든 것이라, 이번에 이 달 끝 쪽 이름이 바뀌었으면 ' +
+        '뒤 달도 다시 만들어 주세요.'];
     }
   }
   return [];
@@ -2179,55 +2565,100 @@ function ceSplitNames(v) {
  * 시트가 없거나 모양이 다르면 null 을 돌려주고, 그때는 계산한 값을 씁니다.
  */
 function ceReadMonthCells(ym) {
+  if (ceCellsCache && Object.prototype.hasOwnProperty.call(ceCellsCache, ym)) return ceCellsCache[ym];
+  var got = ceReadMonthCellsNow(ym);
+  if (ceCellsCache) ceCellsCache[ym] = got;
+  return got;
+}
+
+/* 리셋한 달로 만든 표에 붙이는 제목 칸 메모. 다시 만들 때 리셋 전에 만든 표인지 가립니다. */
+var CE_RESTART_MARK = '처음부터 시작한 달 (리셋)';
+
+function ceReadMonthCellsNow(ym) {
   var sh = ceSheet(ym, false);
   if (!sh) return null;
   var parts = String(ym).split('-');
   var grid = ceMonthGrid(Number(parts[0]), Number(parts[1]));
 
+  // 표 전체를 한 번에 읽습니다. (주마다 따로 읽으면 달이 쌓일수록 느려집니다)
+  var scanTo = CE_OUT.FIRST_BLOCK_ROW + grid.weeks.length * 6;
+  var area = sh.getRange(1, 1, scanTo, CE_OUT.USHER_COL);
+  var values = area.getValues();
+  var notes = area.getNotes();
+
   // 블록 높이를 'Date' 줄 사이 간격으로 알아냅니다 (지금 4줄 / 예전 4·5줄)
   var dateRows = [];
-  var scanTo = CE_OUT.FIRST_BLOCK_ROW + grid.weeks.length * 6;
-  var col1 = sh.getRange(1, 1, scanTo, 1).getValues();
-  for (var r = 0; r < col1.length; r++) {
-    if (String(col1[r][0]).trim() === CE_ROW_LABELS[0]) dateRows.push(r + 1);
+  for (var r = 0; r < values.length; r++) {
+    if (String(values[r][0]).trim() === CE_ROW_LABELS[0]) dateRows.push(r + 1);
   }
   if (dateRows.length < grid.weeks.length || dateRows.length < 2) return null;
   var height = dateRows[1] - dateRows[0];
   if (height < 3 || height > 6) return null;
+  var need = dateRows[grid.weeks.length - 1] + height - 1;
+  if (need > scanTo) {
+    // 위쪽에 줄을 끼워 넣어 표가 아래로 밀린 경우
+    area = sh.getRange(1, 1, need, CE_OUT.USHER_COL);
+    values = area.getValues();
+    notes = area.getNotes();
+  }
 
   // 블록 안 줄마다 무슨 줄인지: 'preacher' / 'sub' / '' (방송실 등 쓰지 않는 줄)
   var kinds = [];
   var inSub = false;
   for (var k = 1; k < height; k++) {
-    var label = String(col1[dateRows[0] - 1 + k] ? col1[dateRows[0] - 1 + k][0] : '').trim();
+    var label = String(values[dateRows[0] - 1 + k] ? values[dateRows[0] - 1 + k][0] : '').trim();
     if (label === CE_ROW_LABELS[1]) { kinds[k] = 'preacher'; inSub = false; }
     else if (label === CE_SUB_LABEL || CE_OLD_SUB_LABELS.indexOf(label) >= 0) { kinds[k] = 'sub'; inSub = true; }
     else if (label === '' && inSub) kinds[k] = 'sub';     // 병합된 줄 이름 아래 칸
     else { kinds[k] = ''; inSub = false; }
   }
 
-  var out = { days: {}, ushers: {}, swaps: [] };
+  var out = {
+    days: {}, ushers: {}, swaps: [],
+    notes: {},          // 설교자 칸 메모 (다시 만들 때 지난 날짜 칸에 그대로 옮깁니다)
+    swapPairs: [],      // 같은 요일 때문에 맞바꾼 두 날 [날짜, 상대 날짜]
+    restartMade: String(notes[0] && notes[0][0] || '').indexOf(CE_RESTART_MARK) >= 0
+  };
   for (var w = 0; w < grid.weeks.length; w++) {
-    var base = dateRows[w];
-    var blockRange = sh.getRange(base, 1, height, CE_OUT.USHER_COL);
-    var block = blockRange.getValues();
-    var notes = blockRange.getNotes();
+    var base = dateRows[w] - 1;                     // values 는 0부터
     for (var c = 0; c < CE_OUT.COLS; c++) {
-      var col = CE_OUT.FIRST_COL + c - 1;            // getValues 는 0부터
+      var col = CE_OUT.FIRST_COL + c - 1;
+      var iso = grid.weeks[w][c].iso;
       var preacher = [];
       var subs = [];
+      var memo = [];
       for (var q = 1; q < height; q++) {
+        var row = values[base + q] || [];
         if (kinds[q] === 'preacher') {
-          preacher = preacher.concat(ceSplitNames(block[q][col]));
-          ceSwapsFromNote(grid.weeks[w][c].iso, notes[q] && notes[q][col], out.swaps);
+          preacher = preacher.concat(ceSplitNames(row[col]));
+          var note = notes[base + q] ? notes[base + q][col] : '';
+          if (note) memo.push(note);
+          ceSwapsFromNote(iso, note, out.swaps);
+          ceSwapPairsFromNote(iso, note, out.swapPairs);
         }
-        if (kinds[q] === 'sub') subs = subs.concat(ceSplitNames(block[q][col]));
+        if (kinds[q] === 'sub') subs = subs.concat(ceSplitNames(row[col]));
       }
-      out.days[grid.weeks[w][c].iso] = { preacher: preacher.join(CE_NAME_JOIN), subs: subs };
+      out.days[iso] = { preacher: preacher.join(CE_NAME_JOIN), subs: subs };
+      if (memo.length) out.notes[iso] = memo.join('\n');
     }
     var ushers = [];
-    for (var u = 1; u < height; u++) ushers = ushers.concat(ceSplitNames(block[u][CE_OUT.USHER_COL - 1]));
+    for (var u = 1; u < height; u++) {
+      ushers = ushers.concat(ceSplitNames((values[base + u] || [])[CE_OUT.USHER_COL - 1]));
+    }
     out.ushers[grid.weeks[w][0].iso] = ushers;
+  }
+  return out;
+}
+
+/**
+ * 설교자 칸 메모에서 '순서 바꿈' 이 걸린 두 날을 찾습니다. 넘친 날 메모와 상대 날 메모 모두,
+ * 예전 모양 메모(상대 이름 없음)도 읽습니다. 다시 만들 때 두 날 사이에서 자르지 않으려고 씁니다.
+ */
+function ceSwapPairsFromNote(iso, note, out) {
+  var lines = String(note == null ? '' : note).split(/\n| \/ /);
+  for (var i = 0; i < lines.length; i++) {
+    var m = lines[i].match(/(\d{4}-\d{2}-\d{2})\s.*과 순서 바꿈/);
+    if (m && m[1] !== iso) out.push([iso, m[1]]);
   }
   return out;
 }
@@ -2510,7 +2941,7 @@ function ceRotationSummary(rot) {
   return parts.length ? parts.join(' / ') : '명단 없음';
 }
 
-function ceWriteMonthSheet(year, month, grid, sched, cfg, rot) {
+function ceWriteMonthSheet(year, month, grid, sched, cfg, rot, nbIn) {
   var sh = ceSheet(ceMonthSheetName(year, month), true);
   sh.clear();
   sh.clearNotes();
@@ -2528,6 +2959,10 @@ function ceWriteMonthSheet(year, month, grid, sched, cfg, rot) {
     .setValue(year + '년 ' + month + '월 새벽 설교자 및 백업')
     .setBackground(CE_COLOR.TITLE_BG).setFontColor('#ffffff')
     .setFontSize(12).setFontWeight('bold').setHorizontalAlignment('center');
+  // 리셋한 달로 만든 표라는 표시. 다시 만들 때 이 표의 지난 날짜를 그대로 둘지 가리는 데 씁니다.
+  if (cfg.restartYm && cfg.restartYm === ceFormatYearMonth(year, month)) {
+    sh.getRange(CE_OUT.TITLE_ROW, 1).setNote(CE_RESTART_MARK);
+  }
 
   // 요일 머리줄
   sh.getRange(CE_OUT.DOW_ROW, CE_OUT.FIRST_COL, 1, CE_OUT.COLS)
@@ -2536,7 +2971,7 @@ function ceWriteMonthSheet(year, month, grid, sched, cfg, rot) {
     .setFontWeight('bold').setHorizontalAlignment('center');
 
   // 앞뒤 달 칸은 그 달 시트가 주인입니다. 이미 있으면 거기서 읽어 씁니다.
-  var nb = ceNeighbourCells(year, month, grid);
+  var nb = nbIn || ceNeighbourCells(year, month, grid);
 
   for (var w = 0; w < grid.weeks.length; w++) {
     var base = CE_OUT.FIRST_BLOCK_ROW + w * CE_OUT.BLOCK_ROWS;
@@ -2783,7 +3218,7 @@ var CE_SETTING_ROWS = [
 var CE_RULES_COL = 5;
 var CE_RULES = [
   ['배정 규칙', '어떻게 돌아가나'],
-  ['차례', '[로테이션] 탭 명단을 위에서 아래로 차례대로 돌립니다. 새 달은 지난달 표의 마지막 사람 다음부터 이어집니다.'],
+  ['차례', '[로테이션] 탭 명단을 위에서 아래로 차례대로 돌립니다. 새 달은 지난달 표의 마지막 사람 다음부터 이어집니다. 지난달 표에서 손으로 날짜만 맞바꾼 것은 원래 차례대로 잇습니다.'],
   ['설교', '평일은 [설교], 토요일은 [토요설교] 명단으로 돕니다. 한 사람이 한 달에 월요일은 1번, 다른 요일은 2번까지만 — 넘치면 다음 날 설교자와 맞바꿉니다.'],
   ['기도 백업', '한 주에 두 명이 그 주 수요일·토요일을 함께 맡고, 다음 주에는 다음 두 명이 맡습니다. 그 주에 하루라도 못 서는 사람은 그 주를 건너뛰고 다음 주에 먼저 섭니다.'],
   ['현관안내', '한 주에 두 명이 그 주 수요일·토요일을 맡습니다. 그 주 기도 백업 두 사람과는 겹치지 않게 하고, 설교자와는 겹쳐도 됩니다. 그 주에 하루라도 못 서는 사람은 그 주를 건너뜁니다.'],
@@ -2792,7 +3227,7 @@ var CE_RULES = [
   ['휴일', '달력에 [휴일] 이라고 적은 날은 설교자를 [휴일(설교)] 명단에서 채우고 기도 백업은 비웁니다. 현관안내는 [휴일(현관안내)] 라고 적은 주만 비웁니다.'],
   ['빈칸', '달력에 [빈칸] 이라고 적은 날은 아무도 세우지 않고 칸을 비워 둡니다 (직접 입력).'],
   ['표 색깔', '회색 = 앞뒤 달 날짜,  연한 빨강 = 휴일·빈칸,  진한 빨강 = 채우지 못한 칸 (메모에 이유).'],
-  ['다시 만들 때', '같은 달을 다시 만들면 손으로 고친 칸은 덮어씁니다. 이미 나눠 드린 달은 되도록 다시 만들지 마세요.'],
+  ['다시 만들 때', '이미 있는 달을 다시 만들면 오늘까지의 날짜는 표에 적힌 그대로 두고 그 다음 날부터 이어서 배정합니다. 오늘 뒤 날짜에서 이름이 바뀌는 칸(손으로 고친 칸 등)은 먼저 보여 드리고 묻습니다.'],
   ['리셋', '메뉴 [로테이션 처음부터 다시 시작] 으로 고른 달은 모든 명단이 맨 위 사람부터 다시 돕니다. 그 달 배정표를 만들 때 적용되고, 그 달 표 첫 주에 섞인 지난달 날짜 칸과 지난달 몫 주의 기도 백업·현관안내는 이름 없이 비워 둡니다.']
 ];
 
@@ -3196,6 +3631,10 @@ function ceOnNamePick(e, sh) {
 
 function ceMenuSetup() {
   var ui = SpreadsheetApp.getUi();
+  ceWithLock(ui, function () { ceMenuSetupLocked(ui); });
+}
+
+function ceMenuSetupLocked(ui) {
   try {
     var res = ceSetupAll();
     var msg = [];
@@ -3215,6 +3654,7 @@ function ceMenuSetup() {
       msg.push('');
       msg.push('※ 이제 쓰지 않는 탭이 남아 있습니다: ' + stale.join(', '));
       msg.push('   지우셔도 배정에는 아무 영향이 없습니다.');
+      msg.push('   단, 숨겨 둔 [' + CE_TAB.STORE + '] 탭은 달력에 적은 기록이라 지우면 안 됩니다.');
     }
 
     msg.push('');
@@ -3303,23 +3743,81 @@ function ceFindSettingRow(sh, key) {
 
 function ceRunGenerate(year, month) {
   var ui = SpreadsheetApp.getUi();
-  try {
-    var out = ceGenerateMonth(year, month);
-    var sh = ceSheet(out.sheetName, false);
-    if (sh) ceSS().setActiveSheet(sh);
+  ceWithLock(ui, function () {
+    try {
+      var today = ceTodayIso();
+      var out = ceGenerateMonth(year, month, {
+        keepUntil: today,
+        confirm: function (changes, info) { return ceConfirmOverwrite(ui, changes, info, today); }
+      });
+      if (out.cancelled) {
+        ui.alert('새로 만들지 않았습니다. [' + out.sheetName + '] 표는 그대로입니다.');
+        return;
+      }
+      var sh = ceSheet(out.sheetName, false);
+      if (sh) ceSS().setActiveSheet(sh);
 
-    var msg = ['[' + out.sheetName + '] 배정을 마쳤습니다.'];
-    if (out.notes.length) {
-      msg.push('');
-      msg.push(out.notes.join('\n'));
+      var msg = ['[' + out.sheetName + '] 배정을 마쳤습니다.'];
+      if (out.notes.length) {
+        msg.push('');
+        msg.push(out.notes.join('\n'));
+      }
+      if (out.warnings.length) {
+        msg.push('');
+        msg.push('확인이 필요한 날:');
+        msg.push(out.warnings.join('\n'));
+      }
+      ui.alert(msg.join('\n'));
+    } catch (e) {
+      ui.alert('오류: ' + e.message);
     }
-    if (out.warnings.length) {
-      msg.push('');
-      msg.push('확인이 필요한 날:');
-      msg.push(out.warnings.join('\n'));
+  });
+}
+
+/* 확인 창에 한 번에 보여 줄 바뀌는 칸 수 */
+var CE_CONFIRM_MAX_LINES = 15;
+
+/**
+ * 이미 있는 표를 새로 쓰기 전에, 이름이 바뀌는 칸을 보여 주고 물어봅니다.
+ * 손으로 맞바꾸거나 고친 칸이 말없이 원래대로 돌아가지 않게 하려는 것입니다.
+ */
+function ceConfirmOverwrite(ui, changes, info, today) {
+  var lines = ['[' + info.sheetName + '] 표가 이미 있습니다. 새로 만들면 아래 칸의 이름이 바뀝니다.',
+    '손으로 고치신 칸이면, 새로 만든 뒤 다시 고쳐 주셔야 합니다. 표 밖에 적어 두신 글도 지워집니다.', ''];
+  var shown = changes.slice(0, CE_CONFIRM_MAX_LINES);
+  for (var i = 0; i < shown.length; i++) lines.push('  ' + shown[i]);
+  if (changes.length > shown.length) lines.push('  … 외 ' + (changes.length - shown.length) + '칸');
+  lines.push('');
+  if (info.keep) {
+    lines.push('(' + ceShortDay(info.keep.cut) + ' 까지는 지금 표에 적힌 이름을 그대로 둡니다.)');
+  } else if (today && info.sheetName <= today.slice(0, 7)) {
+    lines.push('(지난 날짜도 지금 명단으로 새로 계산합니다.)');
+  }
+  lines.push('새로 만들까요?');
+  var answer = ui.alert('배정표 새로 만들기', lines.join('\n'), ui.ButtonSet.YES_NO);
+  return answer === ui.Button.YES;
+}
+
+/**
+ * 두 사람이 동시에 메뉴를 눌러 표를 서로 덮어쓰지 않게, 한 사람씩 차례로 돌립니다.
+ * 잠금을 못 쓰는 환경이면 그냥 돌립니다.
+ */
+function ceWithLock(ui, fn) {
+  var lock = null;
+  try {
+    lock = LockService.getDocumentLock();
+  } catch (err) {
+    lock = null;
+  }
+  if (lock && !lock.tryLock(20000)) {
+    ui.alert('다른 분이 지금 배정표를 만들거나 설정을 바꾸고 있습니다. 잠시 뒤 다시 눌러 주세요.');
+    return;
+  }
+  try {
+    fn();
+  } finally {
+    if (lock) {
+      try { lock.releaseLock(); } catch (err2) { /* 이미 풀렸으면 그만 */ }
     }
-    ui.alert(msg.join('\n'));
-  } catch (e) {
-    ui.alert('오류: ' + e.message);
   }
 }

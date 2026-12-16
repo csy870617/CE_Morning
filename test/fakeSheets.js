@@ -192,7 +192,16 @@ function makeSheet(name) {
     setRowHeight(r, h) { sheet.rowHeights.set(r, h); return sheet; },
     setFrozenRows: () => sheet,
     setFrozenColumns: () => sheet,
-    hideSheet() { sheet.hidden = true; return sheet; }
+    hideSheet() { sheet.hidden = true; return sheet; },
+    protections: [],
+    protect() {
+      const p = { warningOnly: false, description: '' };
+      p.setWarningOnly = v => { p.warningOnly = v; return p; };
+      p.setDescription = v => { p.description = v; return p; };
+      sheet.protections.push(p);
+      return p;
+    },
+    getProtections() { return sheet.protections.slice(); }
   };
   return sheet;
 }
@@ -230,6 +239,11 @@ function makeContext() {
   const menus = [];
   /* 메뉴에서 ui.prompt 가 뜰 때 돌려줄 답. 테스트에서 바꿔 끼웁니다. */
   const promptAnswer = { button: 'OK', text: '' };
+  /* 예/아니요 를 묻는 ui.alert 에 돌려줄 답, 그리고 물어본 글 */
+  const confirmAnswer = { button: 'YES' };
+  const confirms = [];
+  /* 문서 잠금. busy 를 true 로 두면 다른 사람이 쥐고 있는 것처럼 굽니다. */
+  const lockState = { busy: false, held: false, taken: 0 };
   const globalsRef = {};
   const ctx = {
     ss,
@@ -237,6 +251,9 @@ function makeContext() {
     alerts,
     menus,
     promptAnswer,
+    confirmAnswer,
+    confirms,
+    lockState,
     globals: globalsRef
   };
   Object.assign(globalsRef, {
@@ -253,6 +270,7 @@ function makeContext() {
           return builder;
         },
         BorderStyle: { SOLID: 'SOLID' },
+        ProtectionType: { SHEET: 'SHEET', RANGE: 'RANGE' },
         newConditionalFormatRule: () => {
           const rule = { formula: null, background: null, ranges: [] };
           const builder = {
@@ -265,7 +283,11 @@ function makeContext() {
         },
         getUi: () => ({
           showModalDialog(html, title) { shown.push({ html: html.html, title: title }); },
-          alert(msg) { alerts.push(String(msg)); return 'OK'; },
+          alert(a, b, buttons) {
+            if (buttons === 'YES_NO') { confirms.push(String(b)); return confirmAnswer.button; }
+            alerts.push(String(b === undefined ? a : b));
+            return 'OK';
+          },
           prompt(title, text) {
             shown.push({ prompt: true, title: title, text: String(text) });
             return {
@@ -273,8 +295,8 @@ function makeContext() {
               getResponseText: () => promptAnswer.text
             };
           },
-          ButtonSet: { OK_CANCEL: 'OK_CANCEL', OK: 'OK' },
-          Button: { OK: 'OK', CANCEL: 'CANCEL' },
+          ButtonSet: { OK_CANCEL: 'OK_CANCEL', OK: 'OK', YES_NO: 'YES_NO' },
+          Button: { OK: 'OK', CANCEL: 'CANCEL', YES: 'YES', NO: 'NO' },
           createMenu(name) {
             const menu = { name: name, items: [] };
             menus.push(menu);
@@ -285,6 +307,16 @@ function makeContext() {
             };
             return builder;
           }
+        })
+      },
+      LockService: {
+        getDocumentLock: () => ({
+          tryLock() {
+            if (lockState.busy || lockState.held) return false;
+            lockState.held = true; lockState.taken++;
+            return true;
+          },
+          releaseLock() { lockState.held = false; }
         })
       },
       ScriptApp: {

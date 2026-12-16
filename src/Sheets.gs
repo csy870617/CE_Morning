@@ -96,6 +96,11 @@ function ceTz() {
   return ceSS().getSpreadsheetTimeZone();
 }
 
+/** 오늘 날짜 'YYYY-MM-DD' (스프레드시트 시간대 기준) */
+function ceTodayIso() {
+  return Utilities.formatDate(new Date(), ceTz(), 'yyyy-MM-dd');
+}
+
 /** 시트를 가져오고, 없으면 만듭니다. */
 function ceSheet(name, createIfMissing) {
   var ss = ceSS();
@@ -374,7 +379,9 @@ function ceRoleLabel(role) {
 /* 여기에 넣어 두고 새 달 내용을 꺼내 옵니다.                           */
 /* ------------------------------------------------------------------ */
 
-var CE_STORE = { SHOWN_LABEL_COL: 5, SHOWN_VALUE_COL: 6 };
+var CE_STORE = { SHOWN_LABEL_COL: 5, SHOWN_VALUE_COL: 6, WARN_COL: 8 };
+var CE_STORE_WARNING = '※ [' + CE_TAB.CALENDAR + '] 에 적은 빠지는 사람 기록을 달마다 모아 두는 곳입니다. ' +
+  '이 탭을 지우거나 고치면 적어 둔 기록이 사라집니다.';
 
 function ceStoreSheet() {
   var sh = ceSheet(CE_TAB.STORE, true);
@@ -382,8 +389,27 @@ function ceStoreSheet() {
     sh.getRange(1, 1, 1, 3).setValues([['날짜', '이름', '역할']]).setFontWeight('bold');
     sh.getRange(1, CE_STORE.SHOWN_LABEL_COL).setValue('표시중인달').setFontWeight('bold');
   }
+  if (String(sh.getRange(1, CE_STORE.WARN_COL).getValue()) !== CE_STORE_WARNING) {
+    sh.getRange(1, CE_STORE.WARN_COL).setValue(CE_STORE_WARNING).setFontColor('#cc0000').setFontWeight('bold');
+  }
+  ceProtectStore(sh);
   sh.hideSheet();
   return sh;
+}
+
+/**
+ * 저장 탭에 '수정 전에 경고' 보호를 걸어 둡니다. 손으로 고치거나 지우려 하면 구글 시트가 한 번 묻습니다.
+ * 스크립트가 쓰는 것은 막지 않습니다. 보호를 걸 수 없는 경우(권한 등)는 그냥 넘어갑니다.
+ */
+function ceProtectStore(sh) {
+  try {
+    var type = SpreadsheetApp.ProtectionType.SHEET;
+    var list = sh.getProtections(type) || [];
+    if (list.length) return;
+    sh.protect().setDescription('달력(예외자) 기록 — 지우지 마세요').setWarningOnly(true);
+  } catch (err) {
+    // 보호를 못 걸어도 기록은 그대로 됩니다.
+  }
 }
 
 /** 달력이 지금 어느 달을 그려 놓고 있는지 (B1 값이 아니라, 마지막으로 그린 달) */
@@ -396,6 +422,13 @@ function ceStoreGetShownMonth() {
 function ceStoreSetShownMonth(year, month) {
   var sh = ceStoreSheet();
   sh.getRange(1, CE_STORE.SHOWN_VALUE_COL).setNumberFormat('@').setValue(ceFormatYearMonth(year, month));
+}
+
+/** 달력을 새로 그리는 동안은 '어느 달인지 모름' 으로 둡니다. (도중에 멈추면 반쯤 그린 달력을 저장하지 않게) */
+function ceStoreClearShownMonth() {
+  var sh = ceSheet(CE_TAB.STORE, false);
+  if (!sh) return;
+  sh.getRange(1, CE_STORE.SHOWN_VALUE_COL).setValue('');
 }
 
 function ceReadStoredExceptions() {

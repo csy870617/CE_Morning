@@ -195,6 +195,9 @@ function ceSaveCalendar() {
  */
 function ceRenderCalendar(year, month) {
   ceSaveCalendar();               // 보고 있던 달의 내용을 먼저 넣어 둡니다
+  // 다 그릴 때까지는 '어느 달인지 모름' 으로 둡니다. 도중에 멈추면(시간 초과 등)
+  // 반쯤 그린 달력이 그 전 달 내용으로 저장되어 그 달 기록이 지워지는 일을 막습니다.
+  ceStoreClearShownMonth();
 
   var sh = ceSheet(CE_TAB.CALENDAR, true);
   var weeks = ceCalendarWeeks(year, month);

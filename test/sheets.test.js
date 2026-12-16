@@ -16,6 +16,9 @@ function load() {
   ctx.__alerts = made.alerts;       // ui.alert 로 띄운 글
   ctx.__menus = made.menus;         // 상단 메뉴 구성
   ctx.__prompt = made.promptAnswer; // ui.prompt 에 돌려줄 답
+  ctx.__confirm = made.confirmAnswer; // 예/아니요 창에 돌려줄 답
+  ctx.__confirms = made.confirms;    // 예/아니요 창에 띄운 글
+  ctx.__lock = made.lockState;       // 문서 잠금 상태
   FILES.forEach(f => {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8'), ctx, { filename: f });
   });
@@ -2436,6 +2439,265 @@ test('초기 설정은 예전 이름 그대로인 토요일 열만 지운다 (�
   // 명단으로 읽지도 않는다
   const read = ctx.ceReadRotations();
   assert.ok(plain(read.backup).indexOf('메모1') < 0 && plain(read.backup).indexOf('김찬양') < 0);
+});
+
+/* ---------- 실제로 쓸 때 꼬이기 쉬운 경우 ---------- */
+
+/** 월별 시트에서 그 날짜 설교자 칸 좌표 */
+function preacherCell(ym, iso) {
+  const [y, m] = ym.split('-').map(Number);
+  const first = new Date(Date.UTC(y, m - 1, 1));
+  const back = first.getUTCDay() === 0 ? 6 : first.getUTCDay() - 1;
+  const start = new Date(first.getTime() - back * 86400000);
+  const diff = Math.round((Date.parse(iso + 'T00:00:00Z') - start.getTime()) / 86400000);
+  return { row: 3 + Math.floor(diff / 7) * 4 + 1, col: 2 + diff % 7 };
+}
+
+/** 그 날짜 칸의 기도 백업 두 사람 */
+function subsOn(sh, ym, iso) {
+  const p = preacherCell(ym, iso);
+  return [String(sh._get(p.row + 1, p.col)), String(sh._get(p.row + 2, p.col))];
+}
+
+/** 그 주(블록 Date 줄 base)의 현관안내 */
+function ushersAt(sh, base) {
+  return [String(sh._get(base + 1, 9)), String(sh._get(base + 2, 9))];
+}
+
+test('이미 있는 표를 새로 만들면, 이름이 바뀌는 칸을 먼저 보여 주고 묻는다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceGenerateMonth(2026, 9);
+  ctx.ceTodayIso = () => '2026-09-15';
+  const sh = ss.getSheetByName('2026-09');
+  const p = preacherCell('2026-09', '2026-09-22');
+  const was = String(sh._get(p.row, p.col));
+  sh._set(p.row, p.col, '외부강사');                 // 손으로 고친 칸
+
+  ctx.__confirm.button = 'NO';
+  ctx.ceRunGenerate(2026, 9);
+  assert.strictEqual(ctx.__confirms.length, 1, '물어봐야 한다');
+  assert.ok(ctx.__confirms[0].indexOf('9/22(화) 설교자: 외부강사 → ' + was) >= 0, ctx.__confirms[0]);
+  assert.strictEqual(String(sh._get(p.row, p.col)), '외부강사', '아니요면 그대로 둔다');
+  assert.ok(ctx.__alerts.some(a => a.indexOf('새로 만들지 않았습니다') >= 0));
+
+  ctx.__confirm.button = 'YES';
+  ctx.ceRunGenerate(2026, 9);
+  assert.strictEqual(String(sh._get(p.row, p.col)), was, '예면 새로 쓴다');
+
+  // 바뀌는 칸이 없으면 묻지 않는다
+  const before = ctx.__confirms.length;
+  ctx.ceRunGenerate(2026, 9);
+  assert.strictEqual(ctx.__confirms.length, before);
+});
+
+test('이번 달을 다시 만들 때 오늘까지의 날짜는 표에 적힌 그대로 두고 이어서 배정한다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceGenerateMonth(2026, 9);
+  const sh = ss.getSheetByName('2026-09');
+  const before = sermonsOf(sh, '2026-09');
+  const beforeSubs = subsOn(sh, '2026-09', '2026-09-09');
+  const beforeUsher = ushersAt(sh, 3 + 4);            // 9/7 주
+
+  // 9/15 에 명단 셋째 자리에 새 사람이 들어왔다
+  putList(ss, '설교', ['설1', '설2', '새사람', '설3', '설4', '설5', '설6', '설7']);
+  ctx.ceTodayIso = () => '2026-09-15';
+  ctx.__confirm.button = 'YES';
+  ctx.ceRunGenerate(2026, 9);
+  const after = sermonsOf(sh, '2026-09');
+
+  const past = before.filter(d => d.iso <= '2026-09-15');
+  past.forEach((d, i) => assert.strictEqual(after[i].name, d.name, d.iso + ' 가 바뀌었다'));
+  assert.deepStrictEqual(subsOn(sh, '2026-09', '2026-09-09'), beforeSubs, '지난 주 기도 백업');
+  assert.deepStrictEqual(ushersAt(sh, 3 + 4), beforeUsher, '지난 주 현관안내');
+
+  // 9/16 은 9/15 에 선 사람 다음 사람 (새 명단 순서)
+  const list = ['설1', '설2', '새사람', '설3', '설4', '설5', '설6', '설7'];
+  const last = past.filter(d => d.dow <= 5).slice(-1)[0].name;
+  const next = after.filter(d => d.iso > '2026-09-15' && d.dow <= 5)[0];
+  assert.strictEqual(next.name, list[(list.indexOf(last) + 1) % list.length], next.iso);
+  assert.ok(ctx.__alerts.slice(-1)[0].indexOf('9/15 까지는 지금 표에 적힌 이름을 그대로') >= 0, ctx.__alerts.slice(-1)[0]);
+});
+
+test('명단을 안 바꾸고 다시 만들면, 지난 날짜를 그대로 두어도 처음부터 만든 것과 같다', () => {
+  function sept(withKeep) {
+    const { ctx, ss } = prepared(fullRotations());
+    ctx.ceGenerateMonth(2026, 9);
+    // 9/22 설교자가 나중에 빠지게 되었다
+    const sh = ss.getSheetByName('2026-09');
+    const p = preacherCell('2026-09', '2026-09-22');
+    const who = String(sh._get(p.row, p.col));
+    ctx.ceRenderCalendar(2026, 9);
+    const cal = ss.getSheetByName('달력(예외자)');
+    const c = findDayCell(cal, 22);
+    cal._set(c.row, c.col, who);
+    if (withKeep) {
+      ctx.ceTodayIso = () => '2026-09-15';
+      ctx.__confirm.button = 'YES';
+      ctx.ceRunGenerate(2026, 9);
+    } else {
+      ctx.ceGenerateMonth(2026, 9);
+    }
+    return { rows: sermonsOf(sh, '2026-09').map(d => d.iso + d.name), who };
+  }
+  const a = sept(true);
+  const b = sept(false);
+  assert.deepStrictEqual(a.rows, b.rows);
+  assert.ok(a.rows.indexOf('2026-09-22' + a.who) < 0, '빠진 사람이 9/22 에 그대로 있다');
+});
+
+test('같은 요일 때문에 맞바꾼 두 날 사이에서 자르지 않는다 (한 사람이 빠지거나 두 번 서지 않는다)', () => {
+  const five = { ...fullRotations(), '설교': ['설1', '설2', '설3', '설4', '설5'] };
+  let checked = 0;
+  for (const [y, m] of [[2026, 9], [2026, 10], [2026, 11], [2026, 12]]) {
+    const { ctx, ss } = prepared(five);
+    for (let mm = 9; mm <= m; mm++) ctx.ceGenerateMonth(2026, mm);
+    const ym = y + '-' + String(m).padStart(2, '0');
+    const sh = ss.getSheetByName(ym);
+    const cells = ctx.ceReadMonthCells(ym);
+    const pairs = plain(cells.swapPairs).filter(p => p[0].slice(0, 7) === ym && p[1].slice(0, 7) === ym);
+    if (!pairs.length) continue;
+    const lo = pairs.map(p => p[0] < p[1] ? p[0] : p[1]).sort()[0];
+    const before = sermonsOf(sh, ym).map(d => d.name).sort();
+    ctx.ceTodayIso = () => lo;              // 맞바꾼 앞날이 오늘
+    ctx.__confirm.button = 'YES';
+    ctx.ceRunGenerate(y, m);
+    const after = sermonsOf(sh, ym).map(d => d.name).sort();
+    assert.deepStrictEqual(after, before, ym + ' 에서 설교한 사람 묶음이 달라졌다');
+    checked++;
+  }
+  assert.ok(checked > 0, '맞바꾼 달을 하나도 못 찾았다');
+});
+
+test('리셋하기 전에 만든 표를 리셋한 뒤 다시 만들면, 지난 날짜까지 맨 위부터 새로 쓴다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceGenerateMonth(2026, 9);
+  ctx.ceGenerateMonth(2026, 10);
+  ctx.ceSetRestartMonth(2026, 10);
+  ctx.ceTodayIso = () => '2026-10-14';
+  ctx.__confirm.button = 'YES';
+  ctx.ceRunGenerate(2026, 10);
+  const sh = ss.getSheetByName('2026-10');
+  const first = sermonsOf(sh, '2026-10').filter(d => d.dow <= 5)[0];
+  assert.strictEqual(first.name, '설1', '리셋한 달은 첫날부터 맨 위 사람');
+  // 리셋한 뒤에 만든 표를 다시 만들면 이번에는 지난 날짜를 그대로 둔다
+  const p = preacherCell('2026-10', '2026-10-05');
+  sh._set(p.row, p.col, '대신선분');
+  ctx.ceRunGenerate(2026, 10);
+  assert.strictEqual(String(sh._get(p.row, p.col)), '대신선분');
+});
+
+test('달 마지막 날을 손으로 다른 날과 맞바꿔도 다음 달은 원래 차례대로 시작한다', () => {
+  const base = prepared(fullRotations());
+  base.ctx.ceGenerateMonth(2026, 9);
+  base.ctx.ceGenerateMonth(2026, 10);
+  const want = sermonsOf(base.ss.getSheetByName('2026-10'), '2026-10').slice(0, 6).map(d => d.name);
+
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceGenerateMonth(2026, 9);
+  const sh = ss.getSheetByName('2026-09');
+  const a = preacherCell('2026-09', '2026-09-08');
+  const b = preacherCell('2026-09', '2026-09-30');
+  const va = sh._get(a.row, a.col);
+  const vb = sh._get(b.row, b.col);
+  assert.notStrictEqual(String(va), String(vb));
+  sh._set(a.row, a.col, vb);
+  sh._set(b.row, b.col, va);
+  ctx.ceGenerateMonth(2026, 10);
+  assert.deepStrictEqual(sermonsOf(ss.getSheetByName('2026-10'), '2026-10').slice(0, 6).map(d => d.name), want);
+});
+
+test('지난달 표 이름이 바뀌었거나 없으면 알려 준다 (처음 만드는 달은 조용히)', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  const sep = ctx.ceGenerateMonth(2026, 9);
+  assert.ok(!plain(sep.notes).some(n => n.indexOf('지난달') >= 0), plain(sep.notes).join('\n'));
+  ctx.ceGenerateMonth(2026, 10);
+  ss.getSheetByName('2026-10').setName('2026-10 사본');
+  const nov = ctx.ceGenerateMonth(2026, 11);
+  assert.ok(plain(nov.notes).some(n => n.indexOf('[2026-10 사본] 시트가 지난달 표라면') >= 0), plain(nov.notes).join('\n'));
+
+  ss.deleteSheet(ss.getSheetByName('2026-10 사본'));
+  const nov2 = ctx.ceGenerateMonth(2026, 11);
+  assert.ok(plain(nov2.notes).some(n => n.indexOf('지난달 [2026-10] 표를 찾지 못해') >= 0), plain(nov2.notes).join('\n'));
+});
+
+test('지난달이 아직 안 만든 리셋한 달이면 표가 없다고 알리지 않는다', () => {
+  const { ctx } = prepared(fullRotations());
+  ctx.ceGenerateMonth(2026, 9);
+  ctx.ceSetRestartMonth(2026, 10);
+  const nov = ctx.ceGenerateMonth(2026, 11);
+  assert.ok(!plain(nov.notes).some(n => n.indexOf('찾지 못해') >= 0), plain(nov.notes).join('\n'));
+});
+
+test('숨긴 저장 탭에는 지우지 말라는 글과 경고 보호가 걸린다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceRenderCalendar(2026, 9);
+  const store = ss.getSheetByName('_달력저장');
+  assert.ok(store, '저장 탭이 있어야 한다');
+  assert.ok(String(store._get(1, 8)).indexOf('지우거나 고치면') >= 0);
+  assert.strictEqual(store.protections.length, 1);
+  assert.strictEqual(store.protections[0].warningOnly, true);
+  ctx.ceRenderCalendar(2026, 10);
+  assert.strictEqual(store.protections.length, 1, '보호를 겹쳐 걸지 않는다');
+});
+
+test('달력을 그리다 도중에 멈춰도 그 전 달에 적어 둔 기록은 남는다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceRenderCalendar(2026, 9);
+  const cal = ss.getSheetByName('달력(예외자)');
+  const d = findDayCell(cal, 15);
+  cal._set(d.row, d.col, '설3');
+  ctx.ceRenderCalendar(2026, 10);
+  ctx.ceRenderCalendar(2026, 9);
+
+  const orig = ctx.ceEnsureCalendarDropdown;
+  ctx.ceEnsureCalendarDropdown = () => { throw new Error('Service timed out'); };
+  assert.throws(() => ctx.ceRenderCalendar(2026, 10));
+  ctx.ceEnsureCalendarDropdown = orig;
+
+  // 멈춘 상태에서 배정표를 만들면 다시 고르라고 알려 준다
+  const out = ctx.ceGenerateMonth(2026, 9);
+  assert.ok(plain(out.notes).some(n => n.indexOf('다 그려지지 않은 채로') >= 0), plain(out.notes).join('\n'));
+
+  ctx.ceRenderCalendar(2026, 10);             // 다시 고름
+  const kept = plain(ctx.ceReadStoredExceptions()).map(e => e.start + ' ' + e.name);
+  assert.ok(kept.indexOf('2026-09-15 설3') >= 0, kept.join(', '));
+});
+
+test('달력 연월 칸과 그려진 달이 다르면 알려 준다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceRenderCalendar(2026, 9);
+  ss.getSheetByName('달력(예외자)')._set(1, 2, '2026-10');    // 다시 그리기가 안 돈 경우
+  const out = ctx.ceGenerateMonth(2026, 9);
+  assert.ok(plain(out.notes).some(n => n.indexOf('그려져 있는 달력은 2026-09') >= 0), plain(out.notes).join('\n'));
+});
+
+test('배정표를 한 번 만드는 동안 지난 달 시트는 한 번씩만, 한 장을 한꺼번에 읽는다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  for (let m = 9; m <= 12; m++) ctx.ceGenerateMonth(2026, m);
+  const reads = {};
+  const orig = ctx.ceReadMonthCellsNow;
+  ctx.ceReadMonthCellsNow = ym => { reads[ym] = (reads[ym] || 0) + 1; return orig(ym); };
+  let ranges = 0;
+  const sh = ss.getSheetByName('2026-10');
+  const og = sh.getRange;
+  sh.getRange = function () { ranges++; return og.apply(this, arguments); };
+  ctx.ceGenerateMonth(2027, 1);
+  Object.keys(reads).forEach(ym => assert.strictEqual(reads[ym], 1, ym + ' 를 ' + reads[ym] + '번 읽었다'));
+  assert.ok(reads['2026-10'] === 1 && ranges <= 2, '2026-10 을 읽는 데 ' + ranges + '번');
+  // 다 만든 뒤에는 모아 둔 것을 비운다 (그 사이 고친 시트를 다음에 새로 읽도록)
+  assert.strictEqual(ctx.ceCellsCache, null);
+});
+
+test('다른 사람이 배정표를 만드는 중이면 기다리라고 하고 아무것도 쓰지 않는다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.__lock.busy = true;
+  ctx.ceRunGenerate(2026, 9);
+  assert.strictEqual(ss.getSheetByName('2026-09'), null);
+  assert.ok(ctx.__alerts.slice(-1)[0].indexOf('다른 분이 지금') >= 0);
+  ctx.__lock.busy = false;
+  ctx.ceRunGenerate(2026, 9);
+  assert.ok(ss.getSheetByName('2026-09'));
+  assert.strictEqual(ctx.__lock.held, false, '끝나면 잠금을 푼다');
 });
 
 console.log('\n' + passed + ' passed');
