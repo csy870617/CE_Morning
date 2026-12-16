@@ -51,16 +51,16 @@ test('이름 칸: 쉼표로 여러 명', () => {
 });
 
 test('이름 칸: 괄호로 역할 지정', () => {
-  const out = plain(ctx.ceParseNameCell('김집사(방송), 이집사(수요현관), 박목사(설교)'));
+  const out = plain(ctx.ceParseNameCell('김집사(토요기도백업), 이집사(수요현관), 박목사(설교)'));
   assert.deepStrictEqual(out.map(e => e.role),
-    [ctx.CE_ROLE.BROADCAST, ctx.CE_ROLE.DOOR, ctx.CE_ROLE.SERMON]);
+    [ctx.CE_ROLE.PRAISE, ctx.CE_ROLE.DOOR, ctx.CE_ROLE.SERMON]);
   assert.deepStrictEqual(out.map(e => e.name), ['김집사', '이집사', '박목사']);
 });
 
 test('이름 칸: 줄바꿈과 전각 괄호도 받는다', () => {
-  const out = plain(ctx.ceParseNameCell('홍길동\n김집사（방송）'));
+  const out = plain(ctx.ceParseNameCell('홍길동\n김집사（설교）'));
   assert.deepStrictEqual(out.map(e => e.name), ['홍길동', '김집사']);
-  assert.strictEqual(out[1].role, ctx.CE_ROLE.BROADCAST);
+  assert.strictEqual(out[1].role, ctx.CE_ROLE.SERMON);
 });
 
 test('이름 칸: 비어 있으면 빈 배열', () => {
@@ -70,10 +70,10 @@ test('이름 칸: 비어 있으면 빈 배열', () => {
 });
 
 test('이름 칸에 여러 명을 적으면 전부 읽힌다', () => {
-  const out = plain(ctx.ceParseNameCell('이목사, 박전도사, 최목사(방송)'));
+  const out = plain(ctx.ceParseNameCell('이목사, 박전도사, 최목사(설교)'));
   assert.deepStrictEqual(out.map(e => e.name), ['이목사', '박전도사', '최목사']);
   assert.deepStrictEqual(out.map(e => e.role),
-    [ctx.CE_ROLE.ALL, ctx.CE_ROLE.ALL, ctx.CE_ROLE.BROADCAST]);
+    [ctx.CE_ROLE.ALL, ctx.CE_ROLE.ALL, ctx.CE_ROLE.SERMON]);
 });
 
 test("이름 칸에 '휴일' 을 적으면 휴일로 읽힌다", () => {
@@ -83,13 +83,21 @@ test("이름 칸에 '휴일' 을 적으면 휴일로 읽힌다", () => {
     [{ name: out[0].name, start: '2026-09-01', end: '2026-09-01', role: out[0].role }]), true);
 });
 
-test("'휴일(방송)' 은 방송 역할로 읽힌다", () => {
-  const out = plain(ctx.ceParseNameCell('휴일(방송)'));
-  assert.deepStrictEqual(out, [{ name: '휴일', role: ctx.CE_ROLE.BROADCAST }]);
+test("'휴일(설교)' 은 설교 역할로 읽힌다", () => {
+  const out = plain(ctx.ceParseNameCell('휴일(설교)'));
+  assert.deepStrictEqual(out, [{ name: '휴일', role: ctx.CE_ROLE.SERMON }]);
+});
+
+test("역할 이름에 괄호가 들어가도 읽힌다: 김집사(기도 백업(수))", () => {
+  const out = plain(ctx.ceParseNameCell('김집사(기도 백업(수)), 이집사(기도백업(토))'));
+  assert.deepStrictEqual(out, [
+    { name: '김집사', role: ctx.CE_ROLE.DOOR },
+    { name: '이집사', role: ctx.CE_ROLE.PRAISE }
+  ]);
 });
 
 test("'휴일' 과 사람 이름을 같이 적어도 각각 읽힌다", () => {
-  const out = plain(ctx.ceParseNameCell('휴일(방송), 홍길동'));
+  const out = plain(ctx.ceParseNameCell('휴일(설교), 홍길동'));
   assert.deepStrictEqual(out.map(e => e.name), ['휴일', '홍길동']);
   assert.strictEqual(ctx.ceIsHolidayName(out[0].name), true);
   assert.strictEqual(ctx.ceIsHolidayName(out[1].name), false);

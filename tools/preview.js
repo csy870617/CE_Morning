@@ -9,20 +9,20 @@ const cfg = {
   anchor: '2026-08-31', dawnDows: [1, 2, 3, 4, 5, 6],
   satDows: [6], doorDows: [3], praiseDows: [6]
 };
-const rotations = {
-  sermon: ['김목사', '이목사', '박전도사', '최목사'],
-  broadcast: ['정집사', '김목사', '한집사'],
+// 로테이션 탭에 적는 그대로. '(하프)' 는 두 바퀴에 한 번만 섭니다.
+const sheetLists = {
+  sermon: ['김목사', '이목사', '박전도사(하프)', '최목사'],
   satSermon: ['강목사', '조전도사'],
-  satBroadcast: ['임집사', '강목사'],
-  door: ['오권사', '윤집사'],
-  praise: ['서집사', '류집사'],
+  door: ['오권사', '윤집사', '정집사'],
+  praise: ['서집사', '류집사', '한집사(하프)'],
   holidaySermon: ['한목사'],
-  holidayBroadcast: ['노집사'],
   usher: ['고집사', '남집사', '도집사', '마집사', '배집사', '신집사', '양집사']
 };
+const rotations = {};
+Object.keys(sheetLists).forEach(k => { rotations[k] = R.ceExpandHalf(sheetLists[k]); });
 const exceptions = [
   { name: '이목사', start: '2026-09-07', end: '2026-09-12', role: R.CE_ROLE.ALL },
-  { name: '정집사', start: '2026-09-02', end: '2026-09-02', role: R.CE_ROLE.BROADCAST },
+  { name: '정집사', start: '2026-09-02', end: '2026-09-02', role: R.CE_ROLE.DOOR },
   { name: '휴일', start: '2026-09-16', end: '2026-09-17', role: R.CE_ROLE.ALL }
 ];
 
@@ -43,17 +43,16 @@ console.log(`\n${year}년 ${month}월 새벽 설교자 및 백업   (기준일 $
 console.log(pad('', 18) + ['월', '화', '수', '목', '금', '토'].map(d => pad(d, 12)).join('') +
   '  |  ' + '현관안내(수,토)');
 for (const week of grid.weeks) {
-  const rows = { Date: [], 설교자: [], 방송실: [], '수요/토요 서브': [], '': [] };
+  const rows = { Date: [], 설교자: [], '기도 백업': [], '': [] };
   let wedIso = '', wedDay = '', satDay = '';
   for (const cell of week) {
     const a = sched.byIso[cell.iso] || {};
     rows.Date.push(cell.inMonth ? cell.day : `(${cell.day})`);
-    rows['설교자'].push(a.preacher || '-');
-    rows['방송실'].push((a.broadcast || '-') + (a.swapNote ? '*' : ''));
+    rows['설교자'].push((a.preacher || '-') + (a.dowNoteSermon ? '*' : ''));
     const isWed = cfg.doorDows.includes(cell.dow);
     const isSat = cfg.praiseDows.includes(cell.dow);
     const subs = isWed ? (a.doors || []) : isSat ? (a.praises || []) : [];
-    rows['수요/토요 서브'].push(subs[0] || '');
+    rows['기도 백업'].push(subs[0] || '');
     rows[''].push(subs[1] || '');   // 한 칸에 한 사람
     if (isWed) { wedIso = cell.iso; wedDay = cell.day; }
     if (isSat) satDay = cell.day;
@@ -68,8 +67,9 @@ for (const week of grid.weeks) {
   });
 }
 console.log('-'.repeat(90));
-console.log('\n* 설교자와 겹쳐 다음날(같은 요일 묶음) 방송실과 맞바꾼 자리');
-console.log('휴일로 잡은 날은 휴일(설교)·휴일(백업) 명단에서 들어갑니다 (한목사 / 노집사)');
-console.log('토요일은 설교·방송을 별도 명단으로 돌립니다 (강목사·조전도사 / 임집사·강목사)');
-console.log('현관안내는 수요일이 든 주마다 두 명씩 돌아갑니다');
-console.log('예외: 이목사 9/7~9/12 휴가, 정집사 9/2 방송 제외, 9/16~9/17 휴일\n');
+console.log('\n* 같은 요일 세 번째라 다른 날과 순서를 바꾼 자리');
+console.log('휴일로 잡은 날은 설교자를 휴일(설교) 명단에서 넣고, 기도 백업은 비워 둡니다 (한목사)');
+console.log('토요일 설교는 토요설교 명단으로 따로 돕니다 (강목사·조전도사)');
+console.log('(하프): 박전도사·한집사는 두 바퀴에 한 번만 섭니다');
+console.log('현관안내는 수요일이 든 주마다 두 명씩 돌아갑니다 (그 주 기도 백업과 겹치지 않게)');
+console.log('예외: 이목사 9/7~9/12 휴가, 정집사 9/2 수요기도백업 제외, 9/16~9/17 휴일\n');

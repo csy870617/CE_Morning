@@ -28,20 +28,20 @@ test('9월 격자가 원본 표와 같은 주 구성을 만든다', () => {
 });
 
 test('주일은 새벽예배 배정에서 빠진다', () => {
-  const s = R.ceBuildSchedule(CFG, { sermon: ['가'], broadcast: ['ㄱ'], door: ['A'] }, [], '2026-09-06');
+  const s = R.ceBuildSchedule(CFG, { sermon: ['가'], door: ['A'] }, [], '2026-09-06');
   assert.ok(!s.byIso['2026-09-06'], '9/6 은 주일이라 배정이 없어야 한다');
   assert.ok(s.byIso['2026-09-05']);
 });
 
 test('명단 순서대로 돌아간다', () => {
-  const rot = { sermon: ['가', '나', '다'], broadcast: ['ㄱ', 'ㄴ'], door: ['A', 'B'] };
+  const rot = { sermon: ['가', '나', '다'], door: ['A', 'B'] };
   const s = R.ceBuildSchedule(CFG, rot, [], '2026-09-12');
   const seq = s.dawnDays.slice(0, 6).map(d => d.preacher);
   assert.deepStrictEqual(seq, ['가', '나', '다', '가', '나', '다']);
 });
 
 test('수요백업은 수요일에만, 한 칸에 두 명씩 순서대로', () => {
-  const rot = { sermon: ['가'], broadcast: ['ㄱ'], door: ['A', 'B', 'C'] };
+  const rot = { sermon: ['가'], door: ['A', 'B', 'C'] };
   const s = R.ceBuildSchedule(CFG, rot, [], '2026-09-19');
   assert.deepStrictEqual(s.doorDays.map(d => d.iso), ['2026-09-02', '2026-09-09', '2026-09-16']);
   assert.deepStrictEqual(s.doorDays.map(d => d.doors), [['A', 'B'], ['C', 'A'], ['B', 'C']]);
@@ -51,7 +51,7 @@ test('수요백업은 수요일에만, 한 칸에 두 명씩 순서대로', () =
 });
 
 test('휴가자는 건너뛰고 다음 순서자가 들어간다', () => {
-  const rot = { sermon: ['가', '나', '다'], broadcast: ['ㄱ'], door: ['A'] };
+  const rot = { sermon: ['가', '나', '다'], door: ['A'] };
   // '나' 가 9/1 하루 휴가 -> 그날은 '다', 그 다음 9/2 는 '가' 로 이어짐
   const ex = [{ name: '나', start: '2026-09-01', end: '2026-09-01', role: R.CE_ROLE.ALL }];
   const s = R.ceBuildSchedule(CFG, rot, ex, '2026-09-05');
@@ -62,7 +62,7 @@ test('휴가자는 건너뛰고 다음 순서자가 들어간다', () => {
 });
 
 test('기간 휴가는 그 기간 내내 제외된다', () => {
-  const rot = { sermon: ['가', '나'], broadcast: ['ㄱ'], door: ['A'] };
+  const rot = { sermon: ['가', '나'], door: ['A'] };
   const ex = [{ name: '나', start: '2026-08-31', end: '2026-09-05', role: R.CE_ROLE.ALL }];
   const s = R.ceBuildSchedule(CFG, rot, ex, '2026-09-05');
   ['2026-08-31', '2026-09-01', '2026-09-02', '2026-09-03', '2026-09-04', '2026-09-05']
@@ -70,7 +70,7 @@ test('기간 휴가는 그 기간 내내 제외된다', () => {
 });
 
 test('같은 날 여러 명이 빠지면 가능한 사람이 나올 때까지 건너뛴다', () => {
-  const rot = { sermon: ['김', '이', '박', '최', '정'], broadcast: ['ㄱ'], door: ['A'] };
+  const rot = { sermon: ['김', '이', '박', '최', '정'], door: ['A'] };
   const ex = [
     { name: '이', start: '2026-09-01', end: '2026-09-01', role: R.CE_ROLE.ALL },
     { name: '박', start: '2026-09-01', end: '2026-09-01', role: R.CE_ROLE.ALL }
@@ -85,29 +85,15 @@ test('같은 날 여러 명이 빠지면 가능한 사람이 나올 때까지 �
 });
 
 test('명단 한 명 빼고 전부 빠져도 그 한 명이 들어간다', () => {
-  const rot = { sermon: ['김', '이', '박', '최'], broadcast: ['ㄱ'], door: ['A'] };
+  const rot = { sermon: ['김', '이', '박', '최'], door: ['A'] };
   const ex = ['김', '이', '박'].map(n =>
     ({ name: n, start: '2026-09-01', end: '2026-09-01', role: R.CE_ROLE.ALL }));
   const s = R.ceBuildSchedule(CFG, rot, ex, '2026-09-01');
   assert.strictEqual(s.byIso['2026-09-01'].preacher, '최');
-  assert.strictEqual(s.byIso['2026-09-01'].warning, '');
-});
-
-test('설교와 방송에서 각각 여러 명이 빠져도 서로 간섭하지 않는다', () => {
-  const rot = { sermon: ['김', '이', '박'], broadcast: ['ㄱ', 'ㄴ', 'ㄷ'], door: ['A'] };
-  const ex = [
-    { name: '김', start: '2026-09-01', end: '2026-09-01', role: R.CE_ROLE.ALL },
-    { name: '이', start: '2026-09-01', end: '2026-09-01', role: R.CE_ROLE.ALL },
-    { name: 'ㄴ', start: '2026-09-01', end: '2026-09-01', role: R.CE_ROLE.ALL },
-    { name: 'ㄷ', start: '2026-09-01', end: '2026-09-01', role: R.CE_ROLE.ALL }
-  ];
-  const s = R.ceBuildSchedule(CFG, rot, ex, '2026-09-01');
-  assert.strictEqual(s.byIso['2026-09-01'].preacher, '박');
-  assert.strictEqual(s.byIso['2026-09-01'].broadcast, 'ㄱ');
 });
 
 test('여러 명이 여러 날에 걸쳐 겹쳐 빠지는 경우', () => {
-  const rot = { sermon: ['김', '이', '박', '최'], broadcast: ['ㄱ'], door: ['A'] };
+  const rot = { sermon: ['김', '이', '박', '최'], door: ['A'] };
   const ex = [
     { name: '이', start: '2026-08-31', end: '2026-09-02', role: R.CE_ROLE.ALL },
     { name: '박', start: '2026-09-01', end: '2026-09-03', role: R.CE_ROLE.ALL }
@@ -123,7 +109,7 @@ test('여러 명이 여러 날에 걸쳐 겹쳐 빠지는 경우', () => {
 
 test('달력에 하루씩 찍은 여러 날도 기간 휴가와 똑같이 동작한다', () => {
   // 달력 탭은 하루짜리 기록만 쌓으므로, 실제로는 이 모양으로 들어옵니다.
-  const rot = { sermon: ['가', '나'], broadcast: ['ㄱ'], door: ['A'] };
+  const rot = { sermon: ['가', '나'], door: ['A'] };
   const perDay = ['2026-08-31', '2026-09-01', '2026-09-02', '2026-09-03', '2026-09-04', '2026-09-05']
     .map(iso => ({ name: '나', start: iso, end: iso, role: R.CE_ROLE.ALL }));
   const asRange = [{ name: '나', start: '2026-08-31', end: '2026-09-05', role: R.CE_ROLE.ALL }];
@@ -133,59 +119,13 @@ test('달력에 하루씩 찍은 여러 날도 기간 휴가와 똑같이 동작
 });
 
 test('역할을 지정한 예외는 그 역할에만 적용된다', () => {
-  const ex = [{ name: '가', start: '2026-09-01', end: '2026-09-01', role: R.CE_ROLE.BROADCAST }];
-  assert.strictEqual(R.ceIsAvailable('가', '2026-09-01', R.CE_ROLE.BROADCAST, ex), false);
+  const ex = [{ name: '가', start: '2026-09-01', end: '2026-09-01', role: R.CE_ROLE.DOOR }];
+  assert.strictEqual(R.ceIsAvailable('가', '2026-09-01', R.CE_ROLE.DOOR, ex), false);
   assert.strictEqual(R.ceIsAvailable('가', '2026-09-01', R.CE_ROLE.SERMON, ex), true);
 });
 
-test('설교자와 방송실이 겹치면 방송실을 다음날과 맞바꾼다', () => {
-  // 같은 명단, 같은 순서 -> 매일 겹친다
-  const rot = { sermon: ['가', '나', '다'], broadcast: ['가', '나', '다'], door: ['A'] };
-  const s = R.ceBuildSchedule(Object.assign({}, CFG, { anchor: '2026-09-01' }), rot, [], '2026-09-05');
-  const d = s.dawnDays;
-  // 첫날은 다음날 방송실과 맞바뀐 모양이어야 한다
-  assert.strictEqual(d[0].broadcast, '나');
-  assert.strictEqual(d[1].broadcast, '가');
-  // 남은 겹침이 있다면 반드시 이유가 붙어 있어야 한다 (조용히 두지 않는다)
-  d.forEach(day => {
-    if (day.preacher && day.preacher === day.broadcast) {
-      assert.ok(day.warning, day.iso + ' 에 겹침이 남았는데 경고가 없다');
-    }
-  });
-});
-
-test('맞바꿔도 겹치면 그 다음날로 밀어서 찾는다', () => {
-  const days = [
-    { iso: '2026-09-01', preacher: '가', broadcast: '가' },
-    { iso: '2026-09-02', preacher: '나', broadcast: '가' },   // 여기로 바꾸면 i 일이 그대로 겹침
-    { iso: '2026-09-03', preacher: '다', broadcast: '라' }
-  ];
-  R.ceResolveConflicts(days, []);
-  assert.strictEqual(days[0].broadcast, '라');
-  assert.strictEqual(days[2].broadcast, '가');
-  assert.ok(!days[0].warning);
-});
-
-test('맞바꿀 상대가 휴가면 건너뛴다', () => {
-  const days = [
-    { iso: '2026-09-01', preacher: '가', broadcast: '가' },
-    { iso: '2026-09-02', preacher: '나', broadcast: '라' },
-    { iso: '2026-09-03', preacher: '다', broadcast: '마' }
-  ];
-  const ex = [{ name: '라', start: '2026-09-01', end: '2026-09-01', role: R.CE_ROLE.BROADCAST }];
-  R.ceResolveConflicts(days, ex);
-  assert.strictEqual(days[0].broadcast, '마');
-  assert.strictEqual(days[2].broadcast, '가');
-});
-
-test('바꿀 상대가 아예 없으면 경고를 남긴다', () => {
-  const days = [{ iso: '2026-09-01', preacher: '가', broadcast: '가' }];
-  R.ceResolveConflicts(days, []);
-  assert.ok(days[0].warning);
-});
-
 test('명단 전원이 휴가면 빈칸으로 두고 넘어간다', () => {
-  const rot = { sermon: ['가'], broadcast: ['ㄱ'], door: ['A'] };
+  const rot = { sermon: ['가'], door: ['A'] };
   const ex = [{ name: '가', start: '2026-09-01', end: '2026-09-01', role: R.CE_ROLE.ALL }];
   const s = R.ceBuildSchedule(CFG, rot, ex, '2026-09-02');
   assert.strictEqual(s.byIso['2026-09-01'].preacher, '');
@@ -193,34 +133,31 @@ test('명단 전원이 휴가면 빈칸으로 두고 넘어간다', () => {
 });
 
 test('같은 달을 몇 번 계산해도 결과가 같다', () => {
-  const rot = { sermon: ['가', '나', '다', '라'], broadcast: ['ㄱ', 'ㄴ', 'ㄷ'], door: ['A', 'B'] };
+  const rot = { sermon: ['가', '나', '다', '라'], door: ['A', 'B'] };
   const a = R.ceBuildSchedule(CFG, rot, [], '2026-10-03');
   const b = R.ceBuildSchedule(CFG, rot, [], '2026-10-03');
   assert.deepStrictEqual(a.byIso, b.byIso);
 });
 
 test('앞뒤 달 시트에서 겹치는 날짜의 배정이 서로 같다', () => {
-  const rot = { sermon: ['가', '나', '다', '라'], broadcast: ['ㄱ', 'ㄴ', 'ㄷ'], door: ['A', 'B'] };
+  const rot = { sermon: ['가', '나', '다', '라'], door: ['A', 'B'] };
   const sep = R.ceBuildSchedule(CFG, rot, [], R.ceMonthGrid(2026, 9).endIso);
   const oct = R.ceBuildSchedule(CFG, rot, [], R.ceMonthGrid(2026, 10).endIso);
   ['2026-09-28', '2026-10-01', '2026-10-03'].forEach(iso => {
     assert.strictEqual(sep.byIso[iso].preacher, oct.byIso[iso].preacher, iso);
-    assert.strictEqual(sep.byIso[iso].broadcast, oct.byIso[iso].broadcast, iso);
   });
 });
 
 test('휴일로 잡은 날은 아무도 배정되지 않는다', () => {
-  const rot = { sermon: ['가', '나', '다'], broadcast: ['ㄱ', 'ㄴ'], door: ['A'] };
+  const rot = { sermon: ['가', '나', '다'], door: ['A'] };
   const ex = [{ name: '휴일', start: '2026-09-01', end: '2026-09-01', role: R.CE_ROLE.ALL }];
   const s = R.ceBuildSchedule(CFG, rot, ex, '2026-09-05');
   assert.strictEqual(s.byIso['2026-09-01'].preacher, '');
-  assert.strictEqual(s.byIso['2026-09-01'].broadcast, '');
   assert.strictEqual(s.byIso['2026-09-01'].offSermon, true);
-  assert.strictEqual(s.byIso['2026-09-01'].offBroadcast, true);
 });
 
 test('휴일에는 로테이션 순번이 소모되지 않는다', () => {
-  const rot = { sermon: ['가', '나', '다'], broadcast: ['ㄱ', 'ㄴ'], door: ['A'] };
+  const rot = { sermon: ['가', '나', '다'], door: ['A'] };
   const ex = [{ name: '휴일', start: '2026-09-01', end: '2026-09-01', role: R.CE_ROLE.ALL }];
   const s = R.ceBuildSchedule(CFG, rot, ex, '2026-09-05');
   assert.strictEqual(s.byIso['2026-08-31'].preacher, '가');
@@ -230,7 +167,7 @@ test('휴일에는 로테이션 순번이 소모되지 않는다', () => {
 });
 
 test('휴가 스킵과 달리 휴일은 아무 순번도 건드리지 않는다', () => {
-  const rot = { sermon: ['가', '나', '다'], broadcast: ['ㄱ'], door: ['A'] };
+  const rot = { sermon: ['가', '나', '다'], door: ['A'] };
   const withHoliday = R.ceBuildSchedule(
     CFG, rot, [{ name: '휴일', start: '2026-09-01', end: '2026-09-01', role: R.CE_ROLE.ALL }], '2026-09-05');
   const withLeave = R.ceBuildSchedule(
@@ -239,19 +176,8 @@ test('휴가 스킵과 달리 휴일은 아무 순번도 건드리지 않는다'
   assert.strictEqual(withLeave.byIso['2026-09-02'].preacher, '가');
 });
 
-test('휴일(방송) 은 방송실만 비운다', () => {
-  const rot = { sermon: ['가', '나'], broadcast: ['ㄱ', 'ㄴ'], door: ['A'] };
-  const ex = [{ name: '휴일', start: '2026-09-01', end: '2026-09-01', role: R.CE_ROLE.BROADCAST }];
-  const s = R.ceBuildSchedule(CFG, rot, ex, '2026-09-05');
-  assert.strictEqual(s.byIso['2026-09-01'].preacher, '나');    // 설교는 그대로 배정
-  assert.strictEqual(s.byIso['2026-09-01'].broadcast, '');
-  assert.strictEqual(s.byIso['2026-09-01'].offBroadcast, true);
-  assert.strictEqual(s.byIso['2026-09-01'].offSermon, false);
-  assert.strictEqual(s.byIso['2026-09-02'].broadcast, 'ㄴ');   // 방송 순번은 그대로
-});
-
 test('수요일이 휴일이면 수요저녁 현관도 비고 순번이 유지된다', () => {
-  const rot = { sermon: ['가'], broadcast: ['ㄱ'], door: ['A', 'B', 'C'] };
+  const rot = { sermon: ['가'], door: ['A', 'B', 'C'] };
   const ex = [{ name: '휴일', start: '2026-09-09', end: '2026-09-09', role: R.CE_ROLE.ALL }];
   const s = R.ceBuildSchedule(CFG, rot, ex, '2026-09-16');
   assert.deepStrictEqual(s.byIso['2026-09-02'].doors, ['A', 'B']);
@@ -261,26 +187,14 @@ test('수요일이 휴일이면 수요저녁 현관도 비고 순번이 유지�
 });
 
 test('기간으로 잡은 휴일 (성탄 연휴 등)', () => {
-  const rot = { sermon: ['가', '나'], broadcast: ['ㄱ'], door: ['A'] };
+  const rot = { sermon: ['가', '나'], door: ['A'] };
   const ex = [{ name: '휴일', start: '2026-09-01', end: '2026-09-04', role: R.CE_ROLE.ALL }];
   const s = R.ceBuildSchedule(CFG, rot, ex, '2026-09-05');
   ['2026-09-01', '2026-09-02', '2026-09-03', '2026-09-04'].forEach(iso => {
     assert.strictEqual(s.byIso[iso].preacher, '', iso);
-    assert.strictEqual(s.byIso[iso].broadcast, '', iso);
   });
   assert.strictEqual(s.byIso['2026-08-31'].preacher, '가');
   assert.strictEqual(s.byIso['2026-09-05'].preacher, '나');
-});
-
-test('휴일인 날은 방송실 교대 상대로 쓰이지 않는다', () => {
-  // 9/2 가 휴일이라 방송실이 비어 있으므로, 9/1 의 충돌은 9/3 과 맞바꿔 푼다
-  const rot = { sermon: ['가', '나', '다'], broadcast: ['가', '나', '다'], door: ['A'] };
-  const ex = [{ name: '휴일', start: '2026-09-02', end: '2026-09-02', role: R.CE_ROLE.ALL }];
-  const s = R.ceBuildSchedule(Object.assign({}, CFG, { anchor: '2026-09-01' }), rot, ex, '2026-09-05');
-  assert.strictEqual(s.byIso['2026-09-02'].broadcast, '');
-  assert.notStrictEqual(s.byIso['2026-09-01'].preacher, s.byIso['2026-09-01'].broadcast);
-  assert.strictEqual(s.byIso['2026-09-01'].broadcast, '나');
-  assert.strictEqual(s.byIso['2026-09-01'].swapNote, '2026-09-03 과 맞바꿈');
 });
 
 test('휴일과 빈칸은 서로 다른 말이다', () => {
@@ -306,8 +220,8 @@ test('휴일과 빈칸은 서로 다른 말이다', () => {
 test("'빈칸' 은 휴일 명단도 쓰지 않고 그냥 비운다", () => {
   const cfg = { anchor: '2026-08-31', dawnDows: [1,2,3,4,5,6], satDows: [6], doorDows: [3], praiseDows: [6] };
   const rot = {
-    sermon: ['가', '나', '다'], broadcast: ['ㄱ', 'ㄴ', 'ㄷ'],
-    holidaySermon: ['휴설1'], holidayBroadcast: ['휴백1']
+    sermon: ['가', '나', '다'],
+    holidaySermon: ['휴설1']
   };
   const ex = [
     { name: '휴일', start: '2026-09-01', end: '2026-09-01', role: R.CE_ROLE.ALL },
@@ -319,7 +233,6 @@ test("'빈칸' 은 휴일 명단도 쓰지 않고 그냥 비운다", () => {
   assert.strictEqual(s.byIso['2026-09-01'].blankSermon, false);
   // 9/2 빈칸 -> 아무도 없음
   assert.strictEqual(s.byIso['2026-09-02'].preacher, '');
-  assert.strictEqual(s.byIso['2026-09-02'].broadcast, '');
   assert.strictEqual(s.byIso['2026-09-02'].blankSermon, true);
   assert.strictEqual(s.byIso['2026-09-02'].offSermon, true);
   // 두 날 모두 평일 순번을 쓰지 않는다
@@ -328,19 +241,20 @@ test("'빈칸' 은 휴일 명단도 쓰지 않고 그냥 비운다", () => {
   assert.strictEqual(s.byIso['2026-09-04'].preacher, '다');
 });
 
-test("'빈칸(방송)' 은 방송실만 비운다", () => {
+test("'빈칸(수요기도백업)' 은 그날 기도 백업만 비운다", () => {
   const cfg = { anchor: '2026-08-31', dawnDows: [1,2,3,4,5,6], satDows: [6], doorDows: [3], praiseDows: [6] };
-  const rot = { sermon: ['가', '나'], broadcast: ['ㄱ', 'ㄴ'], holidayBroadcast: ['휴백1'] };
-  const ex = [{ name: '빈칸', start: '2026-09-01', end: '2026-09-01', role: R.CE_ROLE.BROADCAST }];
-  const s = R.ceBuildSchedule(cfg, rot, ex, '2026-09-03');
-  assert.strictEqual(s.byIso['2026-09-01'].preacher, '나', '설교는 그대로');
-  assert.strictEqual(s.byIso['2026-09-01'].broadcast, '', '휴일 명단도 쓰지 않는다');
-  assert.strictEqual(s.byIso['2026-09-01'].blankBroadcast, true);
+  const rot = { sermon: ['가', '나'], door: ['A', 'B', 'C', 'D'] };
+  const ex = [{ name: '빈칸', start: '2026-09-02', end: '2026-09-02', role: R.CE_ROLE.DOOR }];
+  const s = R.ceBuildSchedule(cfg, rot, ex, '2026-09-09');
+  assert.strictEqual(s.byIso['2026-09-02'].preacher, '가', '설교는 그대로');
+  assert.deepStrictEqual(s.byIso['2026-09-02'].doors, [], '기도 백업만 비운다');
+  assert.strictEqual(s.byIso['2026-09-02'].blankDoor, true);
+  assert.deepStrictEqual(s.byIso['2026-09-09'].doors, ['A', 'B'], '순번은 쓰지 않았다');
 });
 
 test("'빈칸' 은 수요백업·토요백업도 비운다", () => {
   const cfg = { anchor: '2026-08-31', dawnDows: [1,2,3,4,5,6], satDows: [6], doorDows: [3], praiseDows: [6] };
-  const rot = { sermon: ['가'], broadcast: ['ㄱ'], door: ['A', 'B'], praise: ['C', 'D'] };
+  const rot = { sermon: ['가'], door: ['A', 'B'], praise: ['C', 'D'] };
   const ex = [
     { name: '빈칸', start: '2026-09-02', end: '2026-09-02', role: R.CE_ROLE.ALL },
     { name: '빈칸', start: '2026-09-05', end: '2026-09-05', role: R.CE_ROLE.ALL }
@@ -369,7 +283,11 @@ test('요일 목록 파싱', () => {
 });
 
 test('역할 이름 파싱', () => {
-  assert.strictEqual(R.ceNormalizeRole('방송실'), R.CE_ROLE.BROADCAST);
+  assert.strictEqual(R.ceNormalizeRole('기도 백업(수)'), R.CE_ROLE.DOOR);
+  assert.strictEqual(R.ceNormalizeRole('기도백업(토)'), R.CE_ROLE.PRAISE);
+  assert.strictEqual(R.ceNormalizeRole('수요기도백업'), R.CE_ROLE.DOOR);
+  assert.strictEqual(R.ceNormalizeRole('토요 기도백업'), R.CE_ROLE.PRAISE);
+  assert.strictEqual(R.ceNormalizeRole('설교자'), R.CE_ROLE.SERMON);
   assert.strictEqual(R.ceNormalizeRole('현관'), R.CE_ROLE.DOOR);
   assert.strictEqual(R.ceNormalizeRole(''), R.CE_ROLE.ALL);
   assert.strictEqual(R.ceNormalizeRole('알수없음'), R.CE_ROLE.ALL);
@@ -384,20 +302,18 @@ const SAT_CFG = {
 
 test('토요일은 토요 명단으로, 평일은 평일 명단으로 각각 돈다', () => {
   const rot = {
-    sermon: ['김', '이', '박'], broadcast: ['ㄱ', 'ㄴ'],
-    satSermon: ['토설1', '토설2'], satBroadcast: ['토방1', '토방2'],
+    sermon: ['김', '이', '박'],
+    satSermon: ['토설1', '토설2'],
     door: ['현관1'], praise: ['찬양1']
   };
   const s = R.ceBuildSchedule(SAT_CFG, rot, [], '2026-09-12');
   // 평일에는 토요 명단 사람이 나오지 않는다
   s.dawnDays.filter(d => d.dow !== 6).forEach(d => {
     assert.ok(['김', '이', '박'].indexOf(d.preacher) >= 0, d.iso + ' 설교자: ' + d.preacher);
-    assert.ok(['ㄱ', 'ㄴ'].indexOf(d.broadcast) >= 0, d.iso + ' 방송실: ' + d.broadcast);
   });
   // 토요일에는 토요 명단 사람만 나온다
   s.dawnDays.filter(d => d.dow === 6).forEach(d => {
     assert.ok(['토설1', '토설2'].indexOf(d.preacher) >= 0, d.iso + ' 설교자: ' + d.preacher);
-    assert.ok(['토방1', '토방2'].indexOf(d.broadcast) >= 0, d.iso + ' 방송실: ' + d.broadcast);
   });
   assert.strictEqual(s.byIso['2026-09-05'].preacher, '토설1');
   assert.strictEqual(s.byIso['2026-09-12'].preacher, '토설2');
@@ -405,8 +321,8 @@ test('토요일은 토요 명단으로, 평일은 평일 명단으로 각각 돈
 
 test('토요일을 빼도 평일 순번은 끊기지 않는다', () => {
   const rot = {
-    sermon: ['김', '이', '박'], broadcast: ['ㄱ'],
-    satSermon: ['토설'], satBroadcast: ['토방'], door: [], praise: []
+    sermon: ['김', '이', '박'],
+    satSermon: ['토설'], door: [], praise: []
   };
   const s = R.ceBuildSchedule(SAT_CFG, rot, [], '2026-09-08');
   // 8/31 김, 9/1 이, 9/2 박, 9/3 김, 9/4 이, (9/5 토요일은 별도), 9/7 박, 9/8 김
@@ -417,27 +333,23 @@ test('토요일을 빼도 평일 순번은 끊기지 않는다', () => {
 });
 
 test('토요 명단을 비워 두면 평일 명단으로 그냥 이어서 돈다', () => {
-  const rot = { sermon: ['김', '이', '박'], broadcast: ['ㄱ'], satSermon: [], satBroadcast: [], door: [], praise: [] };
+  const rot = { sermon: ['김', '이', '박'], satSermon: [], door: [], praise: [] };
   const withSat = R.ceBuildSchedule(SAT_CFG, rot, [], '2026-09-08');
-  const legacy = R.ceBuildSchedule(CFG, { sermon: ['김', '이', '박'], broadcast: ['ㄱ'], door: [] }, [], '2026-09-08');
+  const legacy = R.ceBuildSchedule(CFG, { sermon: ['김', '이', '박'], door: [] }, [], '2026-09-08');
   assert.strictEqual(withSat.byIso['2026-09-05'].preacher, legacy.byIso['2026-09-05'].preacher);
   assert.strictEqual(withSat.byIso['2026-09-07'].preacher, legacy.byIso['2026-09-07'].preacher);
 });
 
-test('토요설교만 따로 두고 방송은 평일 명단으로 이어갈 수 있다', () => {
-  const rot = {
-    sermon: ['김', '이'], broadcast: ['ㄱ', 'ㄴ', 'ㄷ'],
-    satSermon: ['토설'], satBroadcast: [], door: [], praise: []
-  };
-  const s = R.ceBuildSchedule(SAT_CFG, rot, [], '2026-09-05');
+test('토요설교를 따로 두면 평일 설교 순번은 토요일을 건너뛰고 이어진다', () => {
+  const rot = { sermon: ['김', '이', '박'], satSermon: ['토설'], door: [], praise: [] };
+  const s = R.ceBuildSchedule(SAT_CFG, rot, [], '2026-09-07');
   assert.strictEqual(s.byIso['2026-09-05'].preacher, '토설');
-  // 방송은 평일 명단이 끊기지 않고 이어진다: 8/31 ㄱ, 9/1 ㄴ, 9/2 ㄷ, 9/3 ㄱ, 9/4 ㄴ, 9/5 ㄷ
-  assert.strictEqual(s.byIso['2026-09-05'].broadcast, 'ㄷ');
+  // 8/31 김, 9/1 이, 9/2 박, 9/3 김, 9/4 이, (9/5 토설), 9/7 박
+  assert.strictEqual(s.byIso['2026-09-07'].preacher, '박');
 });
-
 test('토요찬양은 토요일에만, 수요현관은 수요일에만 들어간다', () => {
   const rot = {
-    sermon: ['김'], broadcast: ['ㄱ'], satSermon: [], satBroadcast: [],
+    sermon: ['김'], satSermon: [],
     door: ['현관1', '현관2'], praise: ['찬양1', '찬양2']
   };
   const s = R.ceBuildSchedule(SAT_CFG, rot, [], '2026-09-12');
@@ -451,7 +363,7 @@ test('토요찬양은 토요일에만, 수요현관은 수요일에만 들어간
 
 test('수요현관과 토요찬양은 서로 다른 순번을 쓴다', () => {
   const rot = {
-    sermon: ['김'], broadcast: ['ㄱ'], satSermon: [], satBroadcast: [],
+    sermon: ['김'], satSermon: [],
     door: ['A', 'B', 'C'], praise: ['A', 'B', 'C']
   };
   const s = R.ceBuildSchedule(SAT_CFG, rot, [], '2026-09-19');
@@ -459,36 +371,9 @@ test('수요현관과 토요찬양은 서로 다른 순번을 쓴다', () => {
   assert.deepStrictEqual(s.praiseDays.map(d => d.praises), [['A', 'B'], ['C', 'A'], ['B', 'C']]);
 });
 
-test('방송실 교대는 같은 명단 안에서만 일어난다', () => {
-  const rot = {
-    sermon: ['김', '이', '박'], broadcast: ['ㄱ', 'ㄴ'],
-    satSermon: ['토가', '토나'], satBroadcast: ['토가', '토나'],
-    door: [], praise: []
-  };
-  const s = R.ceBuildSchedule(SAT_CFG, rot, [], '2026-09-26');
-  // 토요일끼리 맞바뀌었을 뿐, 평일 사람이 토요일로 넘어오지 않는다
-  s.dawnDays.filter(d => d.dow === 6).forEach(d => {
-    assert.ok(['토가', '토나'].indexOf(d.broadcast) >= 0, d.iso + ' : ' + d.broadcast);
-    assert.notStrictEqual(d.preacher, d.broadcast, d.iso + ' 에서 아직 겹친다');
-  });
-  s.dawnDays.filter(d => d.dow !== 6).forEach(d => {
-    assert.ok(['ㄱ', 'ㄴ'].indexOf(d.broadcast) >= 0, d.iso + ' : ' + d.broadcast);
-  });
-  assert.strictEqual(s.byIso['2026-09-05'].swapNote, '2026-09-12 과 맞바꿈');
-});
-
-test('토요 방송 명단이 한 명뿐이라 바꿀 상대가 없으면 경고가 남는다', () => {
-  const rot = {
-    sermon: ['김'], broadcast: ['ㄱ'],
-    satSermon: ['혼자'], satBroadcast: ['혼자'], door: [], praise: []
-  };
-  const s = R.ceBuildSchedule(SAT_CFG, rot, [], '2026-09-12');
-  assert.ok(s.byIso['2026-09-05'].warning, '경고가 있어야 한다');
-});
-
 test("'휴일(토요찬양)' 은 찬양만 비운다", () => {
   const rot = {
-    sermon: ['김'], broadcast: ['ㄱ'], satSermon: [], satBroadcast: [],
+    sermon: ['김'], satSermon: [],
     door: [], praise: ['찬양1', '찬양2']
   };
   const ex = [{ name: '휴일', start: '2026-09-05', end: '2026-09-05', role: R.CE_ROLE.PRAISE }];
@@ -501,13 +386,13 @@ test("'휴일(토요찬양)' 은 찬양만 비운다", () => {
 
 test('빈칸이 명단 없음 때문인지 전원 예외 때문인지 구분한다', () => {
   const noList = R.ceBuildSchedule(SAT_CFG,
-    { sermon: ['김'], broadcast: ['ㄱ'], satSermon: [], satBroadcast: [], door: [], praise: [] },
+    { sermon: ['김'], satSermon: [], door: [], praise: [] },
     [], '2026-09-05');
   assert.strictEqual(noList.byIso['2026-09-05'].praise, '');
   assert.strictEqual(noList.byIso['2026-09-05'].gapPraise, false);   // 명단이 없으니 알릴 일이 아니다
 
   const allOut = R.ceBuildSchedule(SAT_CFG,
-    { sermon: ['김'], broadcast: ['ㄱ'], satSermon: [], satBroadcast: [], door: [], praise: ['찬양1'] },
+    { sermon: ['김'], satSermon: [], door: [], praise: ['찬양1'] },
     [{ name: '찬양1', start: '2026-09-05', end: '2026-09-05', role: R.CE_ROLE.ALL }], '2026-09-05');
   assert.strictEqual(allOut.byIso['2026-09-05'].praise, '');
   assert.strictEqual(allOut.byIso['2026-09-05'].gapPraise, true);    // 이건 알려야 한다
@@ -523,7 +408,7 @@ test('토요찬양 역할 이름 파싱', () => {
 
 test('수요현관이 그날 설교자와 겹쳐도 그대로 둔다', () => {
   const rot = {
-    sermon: ['ㄴ', 'ㄷ', '오', '김'], broadcast: ['ㄱ'], satSermon: [], satBroadcast: [],
+    sermon: ['ㄴ', 'ㄷ', '오', '김'], satSermon: [],
     door: ['오', '윤'], praise: []
   };
   const s = R.ceBuildSchedule(SAT_CFG, rot, [], '2026-09-09');
@@ -531,20 +416,16 @@ test('수요현관이 그날 설교자와 겹쳐도 그대로 둔다', () => {
   assert.deepStrictEqual(s.byIso['2026-09-02'].doors, ['오', '윤'], '겹쳐도 명단 순서 그대로');
 });
 
-test('수요현관이 그날 방송실과 겹쳐도 그대로 둔다', () => {
-  const rot = {
-    sermon: ['김'], broadcast: ['ㄴ', 'ㄷ', '오', 'ㄱ'], satSermon: [], satBroadcast: [],
-    door: ['오', '윤'], praise: []
-  };
+test('기도 백업이 그날 설교자와 겹쳐도 그대로 둔다', () => {
+  const rot = { sermon: ['가', '나', '오'], satSermon: [], door: ['오', '윤'], praise: [] };
   const s = R.ceBuildSchedule(SAT_CFG, rot, [], '2026-09-09');
-  assert.strictEqual(s.byIso['2026-09-02'].broadcast, '오');
-  assert.ok(s.byIso['2026-09-02'].doors.indexOf('오') >= 0, '겹쳐도 명단 순서 그대로');
+  assert.strictEqual(s.byIso['2026-09-02'].preacher, '오');
+  assert.deepStrictEqual(s.byIso['2026-09-02'].doors, ['오', '윤'], '겹쳐도 명단 순서 그대로');
 });
-
 test('토요찬양이 그날 토요설교와 겹쳐도 그대로 둔다', () => {
   const rot = {
-    sermon: ['김'], broadcast: ['ㄱ'],
-    satSermon: ['강', '조'], satBroadcast: ['임'],
+    sermon: ['김'],
+    satSermon: ['강', '조'],
     door: [], praise: ['강', '서']
   };
   const s = R.ceBuildSchedule(SAT_CFG, rot, [], '2026-09-12');
@@ -552,19 +433,9 @@ test('토요찬양이 그날 토요설교와 겹쳐도 그대로 둔다', () => 
   assert.deepStrictEqual(s.byIso['2026-09-05'].praises, ['강', '서'], '겹쳐도 명단 순서 그대로');
 });
 
-test('넷째 줄은 겹쳐도 경고를 남기지 않는다', () => {
+test('기도 백업 순번은 설교 순번과 따로 돈다', () => {
   const rot = {
-    sermon: ['오'], broadcast: ['ㄱ'], satSermon: [], satBroadcast: [],
-    door: ['오'], praise: []
-  };
-  const s = R.ceBuildSchedule(SAT_CFG, rot, [], '2026-09-09');
-  assert.strictEqual(s.byIso['2026-09-02'].door, '오');
-  assert.strictEqual(s.byIso['2026-09-02'].warning, '');
-});
-
-test('넷째 줄 순번은 설교·방송 교대에 영향받지 않는다', () => {
-  const rot = {
-    sermon: ['가', '나', '다'], broadcast: ['가', '나', '다'], satSermon: [], satBroadcast: [],
+    sermon: ['가', '나', '다'], satSermon: [],
     door: ['A', 'B'], praise: ['C', 'D']
   };
   const s = R.ceBuildSchedule(SAT_CFG, rot, [], '2026-09-12');
@@ -572,126 +443,8 @@ test('넷째 줄 순번은 설교·방송 교대에 영향받지 않는다', () 
   assert.deepStrictEqual(s.praiseDays.map(d => d.praises), [['C', 'D'], ['C', 'D']]);
 });
 
-/* ---------- 금요일 겹침은 토요일을 건너뛰고 다음 월요일과 ---------- */
 
-function weekDay(iso, dow, preacher, broadcast) {
-  return { iso: iso, dow: dow, preacher: preacher, broadcast: broadcast, bcGroup: 'broadcast', swapGroup: 'week' };
-}
-function satDay(iso, preacher, broadcast, bcGroup) {
-  return { iso: iso, dow: 6, preacher: preacher, broadcast: broadcast, bcGroup: bcGroup || 'satBroadcast', swapGroup: 'sat' };
-}
-
-test('금요일에 겹치면 토요일을 건너뛰고 다음 월요일과 맞바꾼다', () => {
-  const days = [
-    weekDay('2026-09-04', 5, 'X', 'X'),
-    satDay('2026-09-05', '강', '임'),
-    weekDay('2026-09-07', 1, '가', 'ㄱ')
-  ];
-  R.ceResolveConflicts(days, []);
-  assert.strictEqual(days[0].broadcast, 'ㄱ');
-  assert.strictEqual(days[1].broadcast, '임', '토요일은 건드리지 않는다');
-  assert.strictEqual(days[2].broadcast, 'X');
-  assert.strictEqual(days[0].swapNote, '2026-09-07 과 맞바꿈');
-});
-
-test('토요 명단을 비워 둬도 금요일은 토요일이 아니라 월요일과 바뀐다', () => {
-  // 토요방송이 비어 평일 명단으로 돌더라도 토요일은 토요일끼리만 바꿉니다.
-  const days = [
-    weekDay('2026-09-04', 5, 'X', 'X'),
-    satDay('2026-09-05', '강', '임', 'broadcast'),
-    weekDay('2026-09-07', 1, '가', 'ㄱ')
-  ];
-  R.ceResolveConflicts(days, []);
-  assert.strictEqual(days[0].broadcast, 'ㄱ');
-  assert.strictEqual(days[1].broadcast, '임');
-  assert.strictEqual(days[2].broadcast, 'X');
-});
-
-test('월요일 다음이 안 되면 그 다음 평일로 밀어서 찾는다', () => {
-  const days = [
-    weekDay('2026-09-04', 5, 'X', 'X'),
-    satDay('2026-09-05', '강', '임'),
-    weekDay('2026-09-07', 1, '가', 'X'),      // 바꿔도 금요일이 그대로 겹침
-    weekDay('2026-09-08', 2, '나', 'ㄴ')
-  ];
-  R.ceResolveConflicts(days, []);
-  assert.strictEqual(days[0].broadcast, 'ㄴ');
-  assert.strictEqual(days[3].broadcast, 'X');
-  assert.strictEqual(days[1].broadcast, '임');
-});
-
-test('10/23(금) 겹침 -> 10/24(토)를 건너뛰고 10/26(월) 방송실과 맞바꾼다', () => {
-  const cfg = { anchor: '2026-09-28', dawnDows: [1, 2, 3, 4, 5, 6], satDows: [6], doorDows: [3], praiseDows: [6] };
-  const rot = {
-    sermon: ['가', '나', '다', '라', '마', '바'],
-    broadcast: ['ㄱ', '나', 'ㄷ', 'ㄹ', 'ㅁ', 'ㅂ'],   // 2번 자리가 설교자와 같은 사람
-    satSermon: ['강'], satBroadcast: ['임'], door: [], praise: []
-  };
-  const s = R.ceBuildSchedule(cfg, rot, [], R.ceMonthGrid(2026, 10).endIso);
-
-  assert.strictEqual(s.byIso['2026-10-23'].preacher, '나', '10/23 설교자');
-  assert.strictEqual(s.byIso['2026-10-23'].broadcast, 'ㄷ', '10/26 방송실을 데려온다');
-  assert.strictEqual(s.byIso['2026-10-26'].broadcast, '나', '10/23 방송실이 넘어간다');
-  assert.strictEqual(s.byIso['2026-10-23'].swapNote, '2026-10-26 과 맞바꿈');
-  assert.strictEqual(s.byIso['2026-10-24'].broadcast, '임', '10/24 토요일은 그대로');
-});
-
-test('토요일 겹침은 다음 토요일과 바꾼다 (평일로 넘어가지 않는다)', () => {
-  const days = [
-    satDay('2026-09-05', 'S', 'S'),
-    weekDay('2026-09-07', 1, '가', 'ㄱ'),
-    satDay('2026-09-12', '조', '임')
-  ];
-  R.ceResolveConflicts(days, []);
-  assert.strictEqual(days[0].broadcast, '임');
-  assert.strictEqual(days[1].broadcast, 'ㄱ', '평일은 건드리지 않는다');
-  assert.strictEqual(days[2].broadcast, 'S');
-});
-
-test('배정 전체에서도 금요일 겹침이 월요일로 간다', () => {
-  // 8/31 월 ~ 9/5 토. 금요일(9/4) 설교자와 방송이 같아지도록 맞춘 구성
-  const rot = {
-    sermon: ['가', '나', '다', '라', 'ㄱ'],
-    broadcast: ['ㄱ', 'ㄴ', 'ㄷ', 'ㄹ', 'ㅁ'],
-    satSermon: [], satBroadcast: [], door: [], praise: []
-  };
-  const s = R.ceBuildSchedule(SAT_CFG, rot, [], '2026-09-12');
-  s.dawnDays.forEach(d => {
-    if (d.preacher && d.broadcast) {
-      assert.notStrictEqual(d.preacher, d.broadcast, d.iso + ' 에서 아직 겹친다');
-    }
-  });
-  // 맞바꾼 자리는 모두 같은 요일 묶음(평일↔평일, 토요↔토요) 안에서만 일어난다
-  const byIso = {};
-  s.dawnDays.forEach(d => { byIso[d.iso] = d; });
-  s.dawnDays.filter(d => d.swapNote).forEach(d => {
-    const partner = byIso[d.swapNote.split(' ')[0]];
-    if (partner) assert.strictEqual(partner.swapGroup, d.swapGroup, d.iso + ' 의 상대가 다른 묶음이다');
-  });
-});
-
-/* ---------- 맞바꿀 상대가 없을 때 ---------- */
-
-test('맞바꿀 상대가 없으면 그대로 두고 경고를 남긴다 (대타는 쓰지 않는다)', () => {
-  const days = [{ iso: '2026-09-01', preacher: '가', broadcast: '가', bcGroup: 'broadcast' }];
-  R.ceResolveConflicts(days, []);
-  assert.strictEqual(days[0].broadcast, '가', '다른 사람을 데려오면 안 된다');
-  assert.ok(days[0].warning);
-  assert.strictEqual(days[0].swapNote, undefined);
-});
-
-test('맞바꿀 수 있으면 맞바꾼다 (명단에 사람이 더 있어도 데려오지 않는다)', () => {
-  const days = [
-    { iso: '2026-09-01', preacher: '가', broadcast: '가', bcGroup: 'broadcast' },
-    { iso: '2026-09-02', preacher: '나', broadcast: '다', bcGroup: 'broadcast' }
-  ];
-  R.ceResolveConflicts(days, []);
-  assert.strictEqual(days[0].broadcast, '다');
-  assert.strictEqual(days[1].broadcast, '가');
-  assert.ok(days[0].swapNote.indexOf('맞바꿈') >= 0);
-});
-
-/* ---------- 휴일(설교) · 휴일(백업) 명단 ---------- */
+/* ---------- 휴일(설교) 명단 ---------- */
 
 const HOL_CFG = {
   anchor: '2026-08-31', dawnDows: [1, 2, 3, 4, 5, 6],
@@ -700,8 +453,8 @@ const HOL_CFG = {
 
 test('휴일로 잡은 날은 휴일 명단에서 순서대로 들어간다', () => {
   const rot = {
-    sermon: ['가', '나', '다'], broadcast: ['ㄱ', 'ㄴ', 'ㄷ'],
-    holidaySermon: ['휴설1', '휴설2'], holidayBroadcast: ['휴백1', '휴백2']
+    sermon: ['가', '나', '다'],
+    holidaySermon: ['휴설1', '휴설2']
   };
   const ex = [
     { name: '휴일', start: '2026-09-01', end: '2026-09-01', role: R.CE_ROLE.ALL },
@@ -709,15 +462,13 @@ test('휴일로 잡은 날은 휴일 명단에서 순서대로 들어간다', ()
   ];
   const s = R.ceBuildSchedule(HOL_CFG, rot, ex, '2026-09-05');
   assert.strictEqual(s.byIso['2026-09-01'].preacher, '휴설1');
-  assert.strictEqual(s.byIso['2026-09-01'].broadcast, '휴백1');
   assert.strictEqual(s.byIso['2026-09-03'].preacher, '휴설2');
-  assert.strictEqual(s.byIso['2026-09-03'].broadcast, '휴백2');
 });
 
 test('휴일 명단을 써도 평일 순번은 그대로 이어진다', () => {
   const rot = {
-    sermon: ['가', '나', '다'], broadcast: ['ㄱ', 'ㄴ', 'ㄷ'],
-    holidaySermon: ['휴설1'], holidayBroadcast: ['휴백1']
+    sermon: ['가', '나', '다'],
+    holidaySermon: ['휴설1']
   };
   const ex = [{ name: '휴일', start: '2026-09-01', end: '2026-09-01', role: R.CE_ROLE.ALL }];
   const s = R.ceBuildSchedule(HOL_CFG, rot, ex, '2026-09-04');
@@ -728,42 +479,18 @@ test('휴일 명단을 써도 평일 순번은 그대로 이어진다', () => {
 });
 
 test('휴일 명단이 비어 있으면 예전처럼 빈칸으로 둔다', () => {
-  const rot = { sermon: ['가', '나'], broadcast: ['ㄱ', 'ㄴ'], holidaySermon: [], holidayBroadcast: [] };
+  const rot = { sermon: ['가', '나'], holidaySermon: [] };
   const ex = [{ name: '휴일', start: '2026-09-01', end: '2026-09-01', role: R.CE_ROLE.ALL }];
   const s = R.ceBuildSchedule(HOL_CFG, rot, ex, '2026-09-03');
   assert.strictEqual(s.byIso['2026-09-01'].preacher, '');
-  assert.strictEqual(s.byIso['2026-09-01'].broadcast, '');
   assert.strictEqual(s.byIso['2026-09-01'].offSermon, true);
-});
-
-test("'휴일(방송)' 이면 설교는 평일 명단, 방송만 휴일 명단", () => {
-  const rot = {
-    sermon: ['가', '나'], broadcast: ['ㄱ', 'ㄴ'],
-    holidaySermon: ['휴설1'], holidayBroadcast: ['휴백1']
-  };
-  const ex = [{ name: '휴일', start: '2026-09-01', end: '2026-09-01', role: R.CE_ROLE.BROADCAST }];
-  const s = R.ceBuildSchedule(HOL_CFG, rot, ex, '2026-09-03');
-  assert.strictEqual(s.byIso['2026-09-01'].preacher, '나');
-  assert.strictEqual(s.byIso['2026-09-01'].broadcast, '휴백1');
-});
-
-test('휴일 명단으로 채운 날은 방송실 교대 상대로 쓰지 않는다', () => {
-  const days = [
-    weekDay('2026-09-01', 2, 'X', 'X'),
-    { iso: '2026-09-02', dow: 3, preacher: '휴설1', broadcast: '휴백1', bcGroup: 'holidayBroadcast', swapGroup: 'holiday' },
-    weekDay('2026-09-03', 4, '가', 'ㄱ')
-  ];
-  R.ceResolveConflicts(days, []);
-  assert.strictEqual(days[1].broadcast, '휴백1', '휴일 칸은 건드리지 않는다');
-  assert.strictEqual(days[0].broadcast, 'ㄱ');
-  assert.strictEqual(days[2].broadcast, 'X');
 });
 
 /* ---------- 현관안내 ---------- */
 
 test('현관안내는 수요일이 있는 주마다 두 명씩 돌아간다', () => {
   const rot = {
-    sermon: ['가'], broadcast: ['ㄱ'],
+    sermon: ['가'],
     usher: ['안1', '안2', '안3', '안4', '안5', '안6', '안7']
   };
   const s = R.ceBuildSchedule(HOL_CFG, rot, [], R.ceMonthGrid(2026, 9).endIso);
@@ -777,28 +504,28 @@ test('현관안내는 수요일이 있는 주마다 두 명씩 돌아간다', ()
 });
 
 test('현관안내 명단이 두 명보다 적으면 있는 사람만 들어간다', () => {
-  const rot = { sermon: ['가'], broadcast: ['ㄱ'], usher: ['안1'] };
+  const rot = { sermon: ['가'], usher: ['안1'] };
   const s = R.ceBuildSchedule(HOL_CFG, rot, [], '2026-09-12');
   assert.deepStrictEqual(s.usherWeeks[0].ushers, ['안1']);
   assert.strictEqual(s.usherWeeks[0].gapUsher, true);
 });
 
 test('현관안내 명단이 비면 빈 자리로 두고 이유를 남긴다', () => {
-  const rot = { sermon: ['가'], broadcast: ['ㄱ'], usher: [] };
+  const rot = { sermon: ['가'], usher: [] };
   const s = R.ceBuildSchedule(HOL_CFG, rot, [], '2026-09-12');
   assert.deepStrictEqual(s.usherWeeks[0].ushers, []);
   assert.strictEqual(s.usherWeeks[0].gapUsher, false, '명단이 없는 건 예외와 다르다');
 });
 
 test('현관안내 예외자는 건너뛰고 다음 사람이 들어간다', () => {
-  const rot = { sermon: ['가'], broadcast: ['ㄱ'], usher: ['안1', '안2', '안3', '안4'] };
+  const rot = { sermon: ['가'], usher: ['안1', '안2', '안3', '안4'] };
   const ex = [{ name: '안2', start: '2026-09-02', end: '2026-09-02', role: R.CE_ROLE.ALL }];
   const s = R.ceBuildSchedule(HOL_CFG, rot, ex, '2026-09-12');
   assert.deepStrictEqual(s.usherWeeks[0].ushers, ['안1', '안3']);
 });
 
 test("그냥 '휴일' 이면 현관안내는 비우지 않는다", () => {
-  const rot = { sermon: ['가'], broadcast: ['ㄱ'], usher: ['안1', '안2', '안3'] };
+  const rot = { sermon: ['가'], usher: ['안1', '안2', '안3'] };
   const ex = [{ name: '휴일', start: '2026-09-02', end: '2026-09-02', role: R.CE_ROLE.ALL }];
   const s = R.ceBuildSchedule(HOL_CFG, rot, ex, '2026-09-12');
   assert.deepStrictEqual(s.usherWeeks[0].ushers, ['안1', '안2']);
@@ -806,7 +533,7 @@ test("그냥 '휴일' 이면 현관안내는 비우지 않는다", () => {
 });
 
 test("'휴일(현관안내)' 이면 그 주 현관안내만 비운다", () => {
-  const rot = { sermon: ['가'], broadcast: ['ㄱ'], usher: ['안1', '안2', '안3'] };
+  const rot = { sermon: ['가'], usher: ['안1', '안2', '안3'] };
   const ex = [{ name: '휴일', start: '2026-09-02', end: '2026-09-02', role: R.CE_ROLE.USHER }];
   const s = R.ceBuildSchedule(HOL_CFG, rot, ex, '2026-09-12');
   assert.deepStrictEqual(s.usherWeeks[0].ushers, []);
@@ -823,7 +550,7 @@ const USH_CFG = {
 
 test('그 주 수요백업으로 선 사람은 현관안내에 세우지 않는다', () => {
   const rot = {
-    sermon: ['가'], broadcast: ['ㄱ'],
+    sermon: ['가'],
     door: ['안1'], praise: [],
     usher: ['안1', '안2', '안3', '안4', '안5']
   };
@@ -835,7 +562,7 @@ test('그 주 수요백업으로 선 사람은 현관안내에 세우지 않는�
 
 test('그 주 토요백업으로 선 사람도 세우지 않는다 (토요일이 수요일보다 뒤여도)', () => {
   const rot = {
-    sermon: ['가'], broadcast: ['ㄱ'],
+    sermon: ['가'],
     door: [], praise: ['안1'],
     usher: ['안1', '안2', '안3', '안4']
   };
@@ -846,7 +573,7 @@ test('그 주 토요백업으로 선 사람도 세우지 않는다 (토요일이
 
 test('수요백업과 토요백업이 서로 다른 사람이면 둘 다 빠진다', () => {
   const rot = {
-    sermon: ['가'], broadcast: ['ㄱ'],
+    sermon: ['가'],
     door: ['안1'], praise: ['안2'],
     usher: ['안1', '안2', '안3', '안4', '안5']
   };
@@ -857,7 +584,7 @@ test('수요백업과 토요백업이 서로 다른 사람이면 둘 다 빠진�
 
 test('겹쳐서 건너뛴 사람의 차례는 다음 주에 그대로 돌아온다', () => {
   const rot = {
-    sermon: ['가'], broadcast: ['ㄱ'],
+    sermon: ['가'],
     door: ['안1', '안2', '안3', '안4'], praise: [],
     usher: ['안1', '안2', '안3', '안4', '안5']
   };
@@ -872,7 +599,7 @@ test('겹쳐서 건너뛴 사람의 차례는 다음 주에 그대로 돌아온�
 
 test('겹침을 빼고 나면 세 명이 안 되는 경우 있는 사람만 세우고 알려 준다', () => {
   const rot = {
-    sermon: ['가'], broadcast: ['ㄱ'],
+    sermon: ['가'],
     door: ['안1'], praise: ['안2'],
     usher: ['안1', '안2', '안3']
   };
@@ -883,7 +610,7 @@ test('겹침을 빼고 나면 세 명이 안 되는 경우 있는 사람만 세�
 
 test('현관안내 전원이 그 주 백업과 겹치면 빈칸으로 두고 알려 준다', () => {
   const rot = {
-    sermon: ['가'], broadcast: ['ㄱ'],
+    sermon: ['가'],
     door: ['안1'], praise: ['안2'],
     usher: ['안1', '안2']
   };
@@ -894,8 +621,8 @@ test('현관안내 전원이 그 주 백업과 겹치면 빈칸으로 두고 알
 
 test('겹침 규칙이 들어가도 달마다 따로 계산한 결과가 서로 같다', () => {
   const rot = {
-    sermon: ['가', '나', '다'], broadcast: ['ㄱ', 'ㄴ'],
-    satSermon: ['강'], satBroadcast: ['임'],
+    sermon: ['가', '나', '다'],
+    satSermon: ['강'],
     door: ['안1', '안2', '안3'], praise: ['안4', '안5'],
     usher: ['안1', '안2', '안3', '안4', '안5', '안6', '안7']
   };
@@ -914,7 +641,7 @@ test('겹침 규칙이 들어가도 달마다 따로 계산한 결과가 서로 
 
 test('현관안내 예외자와 백업 겹침이 함께 걸려도 된다', () => {
   const rot = {
-    sermon: ['가'], broadcast: ['ㄱ'],
+    sermon: ['가'],
     door: ['안1'], praise: [],
     usher: ['안1', '안2', '안3', '안4', '안5']
   };
@@ -961,45 +688,6 @@ test('격자보다 한 달 더 계산할 구간을 함께 알려 준다', () => 
   assert.strictEqual(R.ceMonthGrid(2028, 1).buildEndIso, '2028-02-29');    // 윤년
 });
 
-test('마지막 주 겹침이 구간 밖 때문에 달마다 달라지지 않는다', () => {
-  // 2027-07-02(금) 에 설교자=방송실 이 되고, 맞바꿀 상대는 7/5(월) 입니다.
-  // 6월 격자는 7/3 에서 끝나므로, 격자까지만 계산하면 못 풀고 7월 시트와 어긋납니다.
-  const cfg = { anchor: '2026-09-02', dawnDows: [1,2,3,4,5,6], satDows: [6], doorDows: [3], praiseDows: [6] };
-  const rot = {
-    sermon: ['김진혁','김혜성','이광현','백주은','이민희','최세영','김진혁',
-      '김혜성','박소영','이광현','백주은','이민희','최세영'],
-    broadcast: ['이광현','최세영','이민희','백주은','이다혜','김혜성','김진혁',
-      '이광현','최세영','이민희','백주은','박소영','김혜성','김진혁'],
-    satSermon: ['손창민'], satBroadcast: ['최세영'],
-    door: ['이민희','백주은','박소영','김혜성','김진혁','이광현'],
-    praise: ['백주은','김혜성','이광현','이민희']
-  };
-  const build = (y, m) => {
-    const g = R.ceMonthGrid(y, m);
-    return R.ceBuildSchedule(cfg, rot, [], g.buildEndIso);
-  };
-  const june = build(2027, 6).byIso['2027-07-02'];
-  const july = build(2027, 7).byIso['2027-07-02'];
-  assert.strictEqual(june.broadcast, july.broadcast, '6월 시트와 7월 시트의 7/2 방송실이 달라졌다');
-  assert.strictEqual(june.warning, july.warning);
-  assert.strictEqual(june.warning, '', '구간을 넉넉히 보면 풀려야 한다');
-});
-
-test('맞바꿀 상대는 2주 안에서만 찾는다', () => {
-  assert.strictEqual(R.CE_SWAP_MAX_DAYS, 14);
-  assert.strictEqual(R.ceDayGap('2026-09-01', '2026-09-15'), 14);
-  assert.strictEqual(R.ceDayGap('2026-09-15', '2026-09-01'), -14);
-
-  // 2주 넘게 떨어진 날은 상대가 되지 않는다
-  const days = [
-    { iso: '2026-09-01', dow: 2, preacher: '가', broadcast: '가', bcGroup: 'broadcast', swapGroup: 'week' },
-    { iso: '2026-09-17', dow: 4, preacher: '나', broadcast: 'ㄴ', bcGroup: 'broadcast', swapGroup: 'week' }
-  ];
-  R.ceResolveConflicts(days, []);
-  assert.strictEqual(days[0].broadcast, '가', '2주 밖은 데려오지 않는다');
-  assert.ok(days[0].warning);
-});
-
 /* ---------- 같은 요일 설교는 한 달에 두 번까지 ---------- */
 
 const DOW_CFG = {
@@ -1008,9 +696,8 @@ const DOW_CFG = {
 };
 
 /** 평일 한 칸 */
-function wd(iso, dow, preacher, broadcast) {
-  return { iso: iso, dow: dow, preacher: preacher, broadcast: broadcast || '',
-    bcGroup: 'broadcast', swapGroup: 'week' };
+function wd(iso, dow, preacher) {
+  return { iso: iso, dow: dow, preacher: preacher, swapGroup: 'week' };
 }
 
 test('두 번까지는 그대로 둔다', () => {
@@ -1096,18 +783,6 @@ test('옮겨 간 쪽이 그 요일 두 번을 넘겨도 안 된다', () => {
   assert.strictEqual(at('2026-09-02'), '가', '수요일 두 번인 사람은 그대로');
 });
 
-test('그날 방송실과 겹치게 되는 상대는 넘어간다', () => {
-  const days = [
-    wd('2026-09-07', 1, '가', 'ㄱ'), wd('2026-09-14', 1, '가', 'ㄴ'),
-    wd('2026-09-21', 1, '가', 'ㄷ'),
-    wd('2026-09-22', 2, 'ㄷ', 'ㄹ'),    // 데려오면 9/21 설교자=방송실
-    wd('2026-09-23', 3, '라', 'ㅁ')
-  ];
-  R.ceEnforceSameDowLimit(days, 'preacher', R.CE_ROLE.SERMON, []);
-  assert.strictEqual(days[2].preacher, '라');
-  assert.strictEqual(days[3].preacher, 'ㄷ', '겹치는 상대는 건드리지 않는다');
-});
-
 test('그날 휴가인 사람은 데려오지 않는다', () => {
   const days = [
     wd('2026-09-07', 1, '가'), wd('2026-09-14', 1, '가'),
@@ -1153,11 +828,11 @@ test('달이 바뀌면 횟수를 다시 센다', () => {
 
 test('토요일과 휴일은 이 규칙에서 뺀다', () => {
   const days = [
-    satDay('2026-09-05', '강', '임'), satDay('2026-09-12', '강', '임'),
-    satDay('2026-09-19', '강', '임'), satDay('2026-09-26', '강', '임'),
-    { iso: '2026-09-07', dow: 1, preacher: '휴설', broadcast: '휴백', swapGroup: 'holiday' },
-    { iso: '2026-09-14', dow: 1, preacher: '휴설', broadcast: '휴백', swapGroup: 'holiday' },
-    { iso: '2026-09-21', dow: 1, preacher: '휴설', broadcast: '휴백', swapGroup: 'holiday' }
+    ...['2026-09-05', '2026-09-12', '2026-09-19', '2026-09-26'].map(iso =>
+      ({ iso: iso, dow: 6, preacher: '강', swapGroup: 'sat' })),
+    { iso: '2026-09-07', dow: 1, preacher: '휴설', swapGroup: 'holiday' },
+    { iso: '2026-09-14', dow: 1, preacher: '휴설', swapGroup: 'holiday' },
+    { iso: '2026-09-21', dow: 1, preacher: '휴설', swapGroup: 'holiday' }
   ];
   R.ceEnforceSameDowLimit(days, 'preacher', R.CE_ROLE.SERMON, []);
   days.forEach(d => {
@@ -1170,8 +845,7 @@ test('배정 전체에서 같은 요일 설교가 두 번을 넘지 않는다', 
   // 평일이 주 5칸이라 명단이 5명이면 매주 같은 요일에 같은 사람이 섭니다
   const rot = {
     sermon: ['설1', '설2', '설3', '설4', '설5'],
-    broadcast: ['방1', '방2', '방3', '방4', '방5', '방6', '방7'],
-    satSermon: ['토설'], satBroadcast: ['토방']
+    satSermon: ['토설']
   };
   const g = R.ceMonthGrid(2026, 9);
   const s = R.ceBuildSchedule(DOW_CFG, rot, [], g.buildEndIso);
@@ -1184,84 +858,6 @@ test('배정 전체에서 같은 요일 설교가 두 번을 넘지 않는다', 
         R.CE_DOW_NAMES[d.dow] + '요일 ' + d.preacher + ' 가 ' + count[k] + '번');
     });
   assert.ok(s.dawnDays.some(d => d.dowNoteSermon), '바꾼 자리가 있어야 한다');
-});
-
-test('설교자와 방송실 겹침은 이 규칙 뒤에도 남지 않는다', () => {
-  const rot = {
-    sermon: ['가', '나', '다', '라', '마'],
-    broadcast: ['가', '나', '다', '라', '마', '바', '사'],
-    satSermon: ['강'], satBroadcast: ['임']
-  };
-  const g = R.ceMonthGrid(2026, 9);
-  const s = R.ceBuildSchedule(DOW_CFG, rot, [], g.buildEndIso);
-  s.dawnDays.forEach(d => {
-    if (d.preacher && d.broadcast && d.preacher === d.broadcast) {
-      assert.ok(d.warning, d.iso + ' 에서 겹치는데 경고가 없다');
-    }
-  });
-});
-
-test('방송실에도 같은 규칙이 걸린다', () => {
-  const days = [
-    wd('2026-09-07', 1, '가', 'ㄱ'), wd('2026-09-14', 1, '나', 'ㄱ'),
-    wd('2026-09-21', 1, '다', 'ㄱ'),          // 월요일 방송실 세 번째
-    wd('2026-09-22', 2, '라', 'ㄴ')
-  ];
-  R.ceEnforceSameDowLimit(days, 'broadcast', R.CE_ROLE.BROADCAST, []);
-  assert.strictEqual(days[2].broadcast, 'ㄴ');
-  assert.strictEqual(days[3].broadcast, 'ㄱ');
-  assert.ok(days[2].dowNoteBroadcast.indexOf('월요일 방송실이 세 번째라') === 0,
-    days[2].dowNoteBroadcast);
-  assert.strictEqual(days[2].dowNoteSermon, undefined, '설교 쪽은 건드리지 않는다');
-});
-
-test('방송실을 옮겨도 그날 설교자와 겹치게 하지 않는다', () => {
-  const days = [
-    wd('2026-09-07', 1, '가', 'ㄱ'), wd('2026-09-14', 1, '나', 'ㄱ'),
-    wd('2026-09-21', 1, '다', 'ㄱ'),
-    wd('2026-09-22', 2, '라', '다'),          // 데려오면 9/21 설교자=방송실
-    wd('2026-09-23', 3, '마', 'ㄷ')
-  ];
-  R.ceEnforceSameDowLimit(days, 'broadcast', R.CE_ROLE.BROADCAST, []);
-  assert.strictEqual(days[2].broadcast, 'ㄷ');
-  assert.strictEqual(days[3].broadcast, '다', '겹치는 상대는 건드리지 않는다');
-});
-
-test('설교와 방송실 안내가 서로 덮어쓰지 않는다', () => {
-  const days = [
-    wd('2026-09-07', 1, '가', 'ㄱ'), wd('2026-09-14', 1, '가', 'ㄱ'),
-    wd('2026-09-21', 1, '가', 'ㄱ')           // 둘 다 세 번째인데 바꿀 상대가 없다
-  ];
-  R.ceEnforceSameDowLimit(days, 'preacher', R.CE_ROLE.SERMON, []);
-  R.ceEnforceSameDowLimit(days, 'broadcast', R.CE_ROLE.BROADCAST, []);
-  assert.ok(days[2].dowWarnSermon.indexOf('설교가') > 0, days[2].dowWarnSermon);
-  assert.ok(days[2].dowWarnBroadcast.indexOf('방송실이') > 0, days[2].dowWarnBroadcast);
-});
-
-test('배정 전체에서 설교·방송실 모두 같은 요일 두 번을 넘지 않는다', () => {
-  const rot = {
-    sermon: ['설1', '설2', '설3', '설4', '설5'],
-    broadcast: ['방1', '방2', '방3', '방4', '방5'],
-    satSermon: ['토설'], satBroadcast: ['토방']
-  };
-  const g = R.ceMonthGrid(2026, 9);
-  const s = R.ceBuildSchedule(DOW_CFG, rot, [], g.buildEndIso);
-  const count = { preacher: {}, broadcast: {} };
-  s.dawnDays.filter(d => d.iso.slice(0, 7) === '2026-09' && d.swapGroup === 'week')
-    .forEach(d => {
-      ['preacher', 'broadcast'].forEach(f => {
-        if (!d[f]) return;
-        const k = d.dow + '/' + d[f];
-        count[f][k] = (count[f][k] || 0) + 1;
-        assert.ok(count[f][k] <= R.CE_SAME_DOW_MAX,
-          f + ' ' + R.CE_DOW_NAMES[d.dow] + '요일 ' + d[f] + ' 가 ' + count[f][k] + '번');
-      });
-      // 두 규칙을 다 돌린 뒤에도 설교자=방송실 이 남지 않는다
-      if (d.preacher && d.broadcast && d.preacher === d.broadcast) {
-        assert.ok(d.warning, d.iso + ' 에서 겹치는데 경고가 없다');
-      }
-    });
-  assert.ok(s.dawnDays.some(d => d.dowNoteBroadcast), '방송실 쪽에도 바꾼 자리가 있어야 한다');
 });
 
 /* ---------- 달마다 순번을 이어받기 ---------- */
@@ -1312,27 +908,27 @@ test('휴가로 한두 사람 건너뛰어도 자리를 찾는다', () => {
   assert.strictEqual(at, 0, '10번 최세영으로 알아본다');
 });
 
-test('11월 마지막 설교 박소영·방송 김혜성이면 12월은 둘 다 이광현부터', () => {
+test('11월 마지막이 박소영이면 12월은 이광현부터, 같은 이름이 둘인 명단의 끝 사람이면 맨 앞부터', () => {
   // 바뀐 명단
   const sermon = ['김혜성', '이광현', '백주은', '이민희', '최세영',
     '김혜성', '박소영', '이광현', '백주은', '이민희', '최세영'];
-  const broadcast = ['이광현', '최세영', '이민희', '백주은', '이다혜', '김혜성',
+  const other = ['이광현', '최세영', '이민희', '백주은', '이다혜', '김혜성',
     '이광현', '최세영', '이민희', '백주은', '박소영', '김혜성'];
   // 11월은 옛 명단으로 돌았습니다 (김진혁이 있던 때)
   const novSermon = ['김진혁', '김혜성', '이광현', '백주은', '이민희', '최세영', '김진혁', '김혜성', '박소영'];
-  const novCast = ['이다혜', '김혜성', '김진혁', '이광현', '최세영', '이민희', '백주은', '박소영', '김혜성'];
+  const novOther = ['이다혜', '김혜성', '김진혁', '이광현', '최세영', '이민희', '백주은', '박소영', '김혜성'];
   const s = R.ceStartAfterServed(sermon, novSermon);
-  const b = R.ceStartAfterServed(broadcast, novCast);
+  const b = R.ceStartAfterServed(other, novOther);
   assert.strictEqual(sermon[s], '이광현');
-  assert.strictEqual(broadcast[b], '이광현');
+  assert.strictEqual(other[b], '이광현');
   // 그 다음도 명단 순서 그대로
   assert.deepStrictEqual([1, 2, 3].map(k => sermon[(s + k) % sermon.length]), ['백주은', '이민희', '최세영']);
-  assert.deepStrictEqual([1, 2, 3].map(k => broadcast[(b + k) % broadcast.length]), ['최세영', '이민희', '백주은']);
+  assert.deepStrictEqual([1, 2, 3].map(k => other[(b + k) % other.length]), ['최세영', '이민희', '백주은']);
 });
 
 test('달이 시작할 때의 자리를 달마다 적어 둔다', () => {
   const cfg = { anchor: '2026-09-02', dawnDows: [1,2,3,4,5,6], satDows: [6], doorDows: [3], praiseDows: [6] };
-  const rot = { sermon: ['가', '나', '다', '라', '마'], broadcast: ['ㄱ', 'ㄴ'] };
+  const rot = { sermon: ['가', '나', '다', '라', '마'] };
   const s = R.ceBuildSchedule(cfg, rot, [], R.ceMonthGrid(2026, 11).buildEndIso);
   const months = Object.keys(s.monthStart).sort();
   assert.deepStrictEqual(months, ['2026-09', '2026-10', '2026-11', '2026-12']);
@@ -1345,7 +941,7 @@ test('달이 시작할 때의 자리를 달마다 적어 둔다', () => {
 
 test('적어 둔 자리가 있으면 그 달은 거기서 다시 시작한다', () => {
   const cfg = { anchor: '2026-09-02', dawnDows: [1,2,3,4,5,6], satDows: [6], doorDows: [3], praiseDows: [6] };
-  const rot = { sermon: ['가', '나', '다', '라', '마'], broadcast: ['ㄱ'] };
+  const rot = { sermon: ['가', '나', '다', '라', '마'] };
   const end = R.ceMonthGrid(2026, 11).buildEndIso;
 
   const plain = R.ceBuildSchedule(cfg, rot, [], end);
@@ -1358,7 +954,7 @@ test('적어 둔 자리가 있으면 그 달은 거기서 다시 시작한다', 
 
 test('적어 둔 자리가 없는 달은 그냥 이어서 돈다', () => {
   const cfg = { anchor: '2026-09-02', dawnDows: [1,2,3,4,5,6], satDows: [6], doorDows: [3], praiseDows: [6] };
-  const rot = { sermon: ['가', '나', '다'], broadcast: ['ㄱ'] };
+  const rot = { sermon: ['가', '나', '다'] };
   const end = R.ceMonthGrid(2026, 10).buildEndIso;
   const a = R.ceBuildSchedule(cfg, rot, [], end);
   const b = R.ceBuildSchedule(cfg, rot, [], end, {});
@@ -1367,37 +963,64 @@ test('적어 둔 자리가 없는 달은 그냥 이어서 돈다', () => {
 });
 
 
-test('방송실 교대는 달을 넘어가지 않는다 -> 달 마지막 평일 겹침은 그 달 앞쪽과 바꾼다', () => {
-  // 10/30(금)이 10월 마지막 평일. 그날만 설교자=방송실이 되게 맞춘 구성
-  const cfg = { anchor: '2026-10-26', dawnDows: [1, 2, 3, 4, 5], doorDows: [] };
-  const rot = { sermon: ['가', '나', '다', '라', '마'], broadcast: ['ㄱ', 'ㄴ', 'ㄷ', 'ㄹ', '마'] };
-  const s = R.ceBuildSchedule(cfg, rot, [], '2026-11-06');
-  const oct30 = s.byIso['2026-10-30'];
-  assert.notStrictEqual(oct30.preacher, oct30.broadcast);
-  assert.strictEqual(oct30.swapNote, '2026-10-29 과 맞바꿈');
-  assert.strictEqual(s.byIso['2026-10-29'].broadcast, '마');
-  // 11월은 순번 그대로 이어진다 (교대는 자리 맞바꿈일 뿐)
-  assert.strictEqual(s.byIso['2026-11-02'].broadcast, 'ㄱ');
-  assert.strictEqual(s.byIso['2026-11-02'].swapNote, '');
-});
-
-test('뒤로도 맞바꿀 수 있다 (앞쪽은 막혔을 때)', () => {
-  const days = [
-    { iso: '2026-09-01', preacher: '가', broadcast: 'ㄱ' },
-    { iso: '2026-09-02', preacher: '나', broadcast: '나' }
-  ];
-  R.ceResolveConflicts(days, []);
-  assert.strictEqual(days[1].broadcast, 'ㄱ');
-  assert.strictEqual(days[0].broadcast, '나');
-});
-
 test('현관안내도 시트에서 읽은 그 달 시작 순번을 쓴다', () => {
   const cfg = { anchor: '2026-09-28', dawnDows: [1, 2, 3, 4, 5, 6], doorDows: [3], praiseDows: [6], usherDows: [3, 6] };
-  const rot = { sermon: ['가'], broadcast: ['나'], door: [], praise: [], usher: ['A', 'B', 'C', 'D', 'E'] };
+  const rot = { sermon: ['가'], door: [], praise: [], usher: ['A', 'B', 'C', 'D', 'E'] };
   const s = R.ceBuildSchedule(cfg, rot, [], '2026-11-30', { '2026-11': { usher: 3 } });
   const novWeek = s.usherWeeks.find(w => w.iso.slice(0, 7) === '2026-11');
   assert.deepStrictEqual(novWeek.ushers, ['D', 'E']);
   assert.strictEqual(s.monthStart['2026-11'].usher.idx, 3);
+});
+
+/* ---------- (하프) - 두 바퀴에 한 번만 ---------- */
+
+test('(하프) 가 없으면 명단은 적은 그대로다', () => {
+  assert.deepStrictEqual(R.ceExpandHalf(['가', '나', '다']), ['가', '나', '다']);
+  assert.deepStrictEqual(R.ceExpandHalf([]), []);
+});
+
+test('(하프) 인 사람은 두 바퀴 중 첫 바퀴에만 든다', () => {
+  assert.deepStrictEqual(R.ceExpandHalf(['가', '나(하프)', '다']), ['가', '나', '다', '가', '다']);
+});
+
+test('(하프) 가 여럿이면 두 바퀴에 번갈아 나눠 넣는다', () => {
+  assert.deepStrictEqual(R.ceExpandHalf(['가', '나(하프)', '다', '라(하프)']),
+    ['가', '나', '다', '가', '다', '라']);
+  assert.deepStrictEqual(R.ceExpandHalf(['나(하프)', '라(하프)', '마(하프)', '가']),
+    ['나', '마', '가', '라', '가']);
+});
+
+test("'(하프)' 표기는 띄어쓰기·전각 괄호·half 도 받는다", () => {
+  ['나(하프)', '나 (하프)', '나（하프）', '나( 하프 )', '나(half)', '나(Half)'].forEach(raw => {
+    assert.deepStrictEqual(R.ceParseRosterName(raw), { name: '나', half: true }, raw);
+  });
+  assert.deepStrictEqual(R.ceParseRosterName('하프'), { name: '하프', half: false });
+  assert.deepStrictEqual(R.ceParseRosterName('홍길동'), { name: '홍길동', half: false });
+});
+
+test('(하프) 인 사람은 배정에서도 두 바퀴에 한 번만 선다', () => {
+  const cfg = { anchor: '2026-08-31', dawnDows: [1, 2, 3, 4, 5], doorDows: [3] };
+  const rot = { sermon: R.ceExpandHalf(['가', '나(하프)', '다']) };
+  const s = R.ceBuildSchedule(cfg, rot, [], '2026-09-11');
+  // 8/31 ~ 9/11 평일 10일: 가 나 다 | 가 다 | 가 나 다 | 가 다
+  assert.deepStrictEqual(s.dawnDays.map(d => d.preacher),
+    ['가', '나', '다', '가', '다', '가', '나', '다', '가', '다']);
+});
+
+test('(하프) 인 사람이 그날 빠지면 다음 사람이 서고, 그 바퀴 자리는 넘어간다', () => {
+  const cfg = { anchor: '2026-08-31', dawnDows: [1, 2, 3, 4, 5], doorDows: [3] };
+  const rot = { sermon: R.ceExpandHalf(['가', '나(하프)', '다']) };
+  const ex = [{ name: '나', start: '2026-09-01', end: '2026-09-01', role: R.CE_ROLE.ALL }];
+  const s = R.ceBuildSchedule(cfg, rot, ex, '2026-09-04');
+  assert.deepStrictEqual(s.dawnDays.map(d => d.preacher), ['가', '다', '가', '다', '가']);
+});
+
+test('(하프) 가 있는 명단도 지난달 마지막 사람을 보고 어느 바퀴인지 알아낸다', () => {
+  const list = R.ceExpandHalf(['가', '나(하프)', '다']);      // 가 나 다 가 다
+  // 첫 바퀴 끝(가 나 다) 다음은 둘째 바퀴의 가
+  assert.strictEqual(R.ceStartAfterServed(list, ['다', '가', '나', '다']), 3);
+  // 둘째 바퀴 끝(가 다) 다음은 첫 바퀴의 가, 그 다음이 나
+  assert.strictEqual(R.ceStartAfterServed(list, ['나', '다', '가', '다']), 0);
 });
 
 console.log('\n' + passed + ' passed');

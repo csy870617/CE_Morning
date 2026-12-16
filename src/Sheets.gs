@@ -82,8 +82,8 @@ var CE_COLOR = {
   HOLIDAY_BG: '#f4cccc',        // 휴일 - 연한 빨강
   WARN_BG: '#ea9999',           // 채우지 못한 칸 - 좀 더 진한 빨강
   PICK_SERMON_BG: '#ffe599',    // 이름 체크: 설교자 줄 - 노랑
-  PICK_OTHER_BG: '#d9ead3',     // 이름 체크: 방송실·현관안내 - 연한 초록
-  PICK_SUB_BG: '#cfe2f3',       // 이름 체크: 수요/토요 서브 - 하늘색
+  PICK_OTHER_BG: '#d9ead3',     // 이름 체크: 현관안내 - 연한 초록
+  PICK_SUB_BG: '#cfe2f3',       // 이름 체크: 기도 백업 - 하늘색
   OUT_OF_MONTH: '#999999',
   BORDER: '#b7b7b7'
 };
@@ -175,10 +175,9 @@ function ceReadConfig() {
     anchor: anchor,
     dawnDows: dows(['새벽예배 요일'], '월,화,수,목,금,토', '새벽예배 요일'),
     satDows: dows(['토요 별도 요일', '토요별도 요일'], '토', '토요 별도 요일'),
-    // '수요현관 요일'·'수요저녁 요일'·'토요찬양 요일' 은 예전 이름입니다.
-    // 이미 쓰고 계신 시트를 위해 같이 받습니다.
-    doorDows: dows(['수요백업 요일', '수요현관 요일', '수요저녁 요일'], '수', '수요백업 요일'),
-    praiseDows: dows(['토요백업 요일', '토요찬양 요일'], '토', '토요백업 요일')
+    // '수요백업 요일'·'토요백업 요일' 등은 예전 이름입니다. 같이 받습니다.
+    doorDows: dows(['기도 백업(수) 요일', '수요백업 요일', '수요현관 요일', '수요저녁 요일'], '수', '기도 백업(수) 요일'),
+    praiseDows: dows(['기도 백업(토) 요일', '토요백업 요일', '토요찬양 요일'], '토', '기도 백업(토) 요일')
   };
 }
 
@@ -189,41 +188,32 @@ function ceReadConfig() {
 /**
  * 명단 열 정의. 열 위치가 아니라 1행 머리글 이름으로 찾습니다.
  * 그래야 열 순서를 바꾸거나 중간에 열을 끼워 넣어도 어긋나지 않습니다.
- */
-/**
- * 명단 열 정의.
  *  header     1행에 넣을 이름
  *  note       머리글에 붙일 메모 (초기 설정을 다시 누르면 최신 내용으로 갱신됩니다)
  *  renameFrom 예전에 쓰던 머리글. 이 이름이 적혀 있으면 header 로 바꿔 줍니다.
- *             (뜻이 달라진 이름만 적습니다. '설교자'·'방송실' 처럼 그냥 다르게
+ *             (뜻이 달라진 이름만 적습니다. '설교자' 처럼 그냥 다르게
  *              쓰신 이름은 그대로 두고 알아보기만 합니다.)
  */
+var CE_HALF_NOTE = ' 이름 옆에 (하프) 라고 적으면 두 바퀴에 한 번만 섭니다. 예) 홍길동(하프)';
 var CE_ROTATION_COLUMNS = [
   { key: 'sermon', header: '설교',
-    note: '평일 새벽 설교자 명단' },
-  { key: 'broadcast', header: '방송',
-    note: '평일 새벽 방송실(백업) 명단' },
+    note: '평일 새벽 설교자 명단.' + CE_HALF_NOTE },
   { key: 'satSermon', header: '토요설교',
-    note: '토요일 설교자 명단. 비워 두면 [설교] 명단으로 그냥 이어서 돕니다.' },
-  { key: 'satBroadcast', header: '토요방송',
-    note: '토요일 방송실 명단. 비워 두면 [방송] 명단으로 그냥 이어서 돕니다.' },
-  { key: 'door', header: '수요백업',
-    note: '수요저녁 백업 명단. 표 넷째 줄 [수요/토요 서브] 의 수요일 칸에 들어갑니다. ' +
-      '그날 설교자·방송실과 겹쳐도 바꾸지 않고 순서대로 돕니다.',
-    renameFrom: ['수요현관', '수요저녁 현관', '현관'] },
-  { key: 'praise', header: '토요백업',
-    note: '토요일 백업 명단. 같은 넷째 줄 [수요/토요 서브] 의 토요일 칸에 들어갑니다. ' +
-      '그날 설교자·방송실과 겹쳐도 바꾸지 않고 순서대로 돕니다.',
-    renameFrom: ['토요찬양', '찬양'] },
+    note: '토요일 설교자 명단. 비워 두면 [설교] 명단으로 그냥 이어서 돕니다.' + CE_HALF_NOTE },
+  { key: 'door', header: '기도 백업(수)',
+    note: '수요일 기도 백업 명단. 표 [기도 백업] 줄의 수요일 칸에 두 명씩 들어갑니다. ' +
+      '그날 설교자와 겹쳐도 바꾸지 않고 순서대로 돕니다.' + CE_HALF_NOTE,
+    renameFrom: ['수요백업', '수요현관', '수요저녁 현관', '현관'] },
+  { key: 'praise', header: '기도 백업(토)',
+    note: '토요일 기도 백업 명단. 표 [기도 백업] 줄의 토요일 칸에 두 명씩 들어갑니다. ' +
+      '그날 설교자와 겹쳐도 바꾸지 않고 순서대로 돕니다.' + CE_HALF_NOTE,
+    renameFrom: ['토요백업', '토요찬양', '찬양'] },
   { key: 'holidaySermon', header: '휴일(설교)',
     note: '달력(예외자)에 [휴일] 로 적은 날의 설교자 명단. 평일·토요 순번과 따로 돕니다. ' +
       '비워 두면 그 칸은 빈 칸으로 남습니다 (직접 입력).' },
-  { key: 'holidayBroadcast', header: '휴일(백업)',
-    note: '달력(예외자)에 [휴일] 로 적은 날의 방송실 명단. 평일·토요 순번과 따로 돕니다. ' +
-      '비워 두면 그 칸은 빈 칸으로 남습니다 (직접 입력).' },
   { key: 'usher', header: '현관안내',
-    note: '현관안내 명단. 수요일이 든 주마다 세 명씩, 표 오른쪽 I열에 들어갑니다. ' +
-      "그냥 [휴일] 로는 비우지 않고 [휴일(현관안내)] 라고 적은 주만 비웁니다." }
+    note: '현관안내 명단. 수요일이 든 주마다 두 명씩, 표 오른쪽 I열에 들어갑니다. ' +
+      "그냥 [휴일] 로는 비우지 않고 [휴일(현관안내)] 라고 적은 주만 비웁니다." + CE_HALF_NOTE }
 ];
 
 function ceNormalizeHeader(v) {
@@ -232,20 +222,21 @@ function ceNormalizeHeader(v) {
 
 /**
  * 머리글 한 칸이 어느 명단인지 알아냅니다.
- * '설교자', '토요 설교', '방송실', '수요현관' 처럼 조금 달라도 낱말로 찾습니다.
+ * '설교자', '토요 설교', '기도백업(수)', '수요백업' 처럼 조금 달라도 낱말로 찾습니다.
  * 안내 문구가 머리글로 오인되지 않게 짧은 글만 봅니다.
+ * 방송실은 이제 없으므로 '방송'·'토요방송'·'휴일(백업)' 열은 읽지 않습니다.
  */
 function ceMatchRotationKey(header) {
   var h = ceNormalizeHeader(header);
   if (!h || h.length > 10) return '';
   if (/[.,!?]/.test(h)) return '';
 
-  // '현관안내' 가 '현관'(수요백업) 으로 읽히지 않도록 먼저 봅니다.
+  // '현관안내' 가 '현관'(예전 수요백업) 으로 읽히지 않도록 먼저 봅니다.
   if (h.indexOf('안내') >= 0) return 'usher';
+  if (h.indexOf('방송') >= 0) return '';
 
   if (h.indexOf('휴일') >= 0) {
     if (h.indexOf('설교') >= 0) return 'holidaySermon';
-    if (h.indexOf('백업') >= 0 || h.indexOf('방송') >= 0) return 'holidayBroadcast';
     return '';
   }
 
@@ -260,7 +251,6 @@ function ceMatchRotationKey(header) {
     return '';
   }
   if (h.indexOf('설교') >= 0) return sat ? 'satSermon' : 'sermon';
-  if (h.indexOf('방송') >= 0) return sat ? 'satBroadcast' : 'broadcast';
   return '';
 }
 
@@ -308,13 +298,18 @@ function ceReadRotations() {
   var lastCol = Math.max(sh.getLastColumn(), 1);
   var values = sh.getRange(2, 1, lastRow - 1, lastCol).getValues();
 
+  rot._people = {};
   for (var key in colMap) {
     if (!Object.prototype.hasOwnProperty.call(colMap, key)) continue;
     var col = colMap[key] - 1;
+    var raw = [];
     for (var r = 0; r < values.length; r++) {
       var name = String(values[r][col] == null ? '' : values[r][col]).trim();
-      if (name) rot[key].push(name);
+      if (name) raw.push(name);
     }
+    // (하프) 가 붙은 사람은 두 바퀴에 한 번만 서도록 명단을 풉니다.
+    rot[key] = ceExpandHalf(raw);
+    rot._people[key] = raw.length;
   }
   return rot;
 }
@@ -330,9 +325,8 @@ function ceReadRotations() {
  */
 function ceRoleLabel(role) {
   if (role === CE_ROLE.SERMON) return '설교';
-  if (role === CE_ROLE.BROADCAST) return '방송';
-  if (role === CE_ROLE.DOOR) return '수요백업';
-  if (role === CE_ROLE.PRAISE) return '토요백업';
+  if (role === CE_ROLE.DOOR) return '수요기도백업';
+  if (role === CE_ROLE.PRAISE) return '토요기도백업';
   if (role === CE_ROLE.USHER) return '현관안내';
   return '전체';
 }

@@ -12,43 +12,45 @@ var CE_DOW_NAMES = ['일', '월', '화', '수', '목', '금', '토'];
 var CE_ROLE = {
   ALL: 'ALL',
   SERMON: 'SERMON',
-  BROADCAST: 'BROADCAST',
-  DOOR: 'DOOR',
-  PRAISE: 'PRAISE',
+  DOOR: 'DOOR',        // 기도 백업(수)
+  PRAISE: 'PRAISE',    // 기도 백업(토)
   USHER: 'USHER'
 };
 
 /** 주마다 세우는 현관안내 인원 */
 var CE_USHER_PER_WEEK = 2;
 
-/* 표 넷째 줄 [수요/토요 서브] 에 한 칸마다 몇 명을 세울지 */
+/* [기도 백업] 줄에 그날 몇 명을 세울지 (한 칸에 한 사람씩, 위아래 두 칸) */
 var CE_SPECIAL_PER_DAY = 2;
 
 /* 한 칸에 여러 이름을 적을 때 쓰는 구분자 */
 var CE_NAME_JOIN = ', ';
 
-/**
- * 달력에 이 말을 적으면 그날은 배정에서 통째로 빠집니다.
- * 시트 칸은 비워 두어 손으로 직접 적으실 수 있게 합니다.
- */
 /* 달력에 적으면 그날 그 역할을 보통 순번에서 빼는 말들.
-   휴일  -> [휴일(설교)]·[휴일(백업)] 명단에서 채웁니다
+   휴일  -> 설교자는 [휴일(설교)] 명단에서 채우고, 기도 백업은 비웁니다
    빈칸  -> 아무도 세우지 않고 칸을 비웁니다 (손으로 적으시라는 뜻) */
 var CE_HOLIDAY_NAMES = ['휴일', '휴무'];
 var CE_BLANK_NAMES = ['빈칸', '없음', '직접입력'];
 
+/* 달력에 '이름(역할)' 로 적을 때 알아듣는 역할 이름. 띄어쓰기는 무시합니다. */
 var CE_ROLE_LABELS = {
   '전체': CE_ROLE.ALL,
   '모두': CE_ROLE.ALL,
   '': CE_ROLE.ALL,
   '설교': CE_ROLE.SERMON,
   '설교자': CE_ROLE.SERMON,
-  '방송': CE_ROLE.BROADCAST,
-  '방송실': CE_ROLE.BROADCAST,
+  '수요기도백업': CE_ROLE.DOOR,
+  '기도백업(수)': CE_ROLE.DOOR,
+  '기도백업수': CE_ROLE.DOOR,
+  '수요기도': CE_ROLE.DOOR,
   '수요백업': CE_ROLE.DOOR,
   '수요현관': CE_ROLE.DOOR,
   '현관': CE_ROLE.DOOR,
-  '수요저녁 현관': CE_ROLE.DOOR,
+  '수요저녁현관': CE_ROLE.DOOR,
+  '토요기도백업': CE_ROLE.PRAISE,
+  '기도백업(토)': CE_ROLE.PRAISE,
+  '기도백업토': CE_ROLE.PRAISE,
+  '토요기도': CE_ROLE.PRAISE,
   '토요백업': CE_ROLE.PRAISE,
   '토요찬양': CE_ROLE.PRAISE,
   '찬양': CE_ROLE.PRAISE,
@@ -103,7 +105,7 @@ function ceParseDowList(v) {
 }
 
 function ceNormalizeRole(v) {
-  var key = String(v == null ? '' : v).trim();
+  var key = String(v == null ? '' : v).replace(/\s+/g, '').replace(/（/g, '(').replace(/）/g, ')');
   var r = CE_ROLE_LABELS[key];
   return r || CE_ROLE.ALL;
 }
@@ -206,27 +208,6 @@ function cePickNext(list, ptr, iso, role, exceptions, blocked) {
 }
 
 /**
- * 설교자=방송실 인 날(days[from])의 방송실을 맞바꿀 상대를 한 방향으로 찾습니다.
- * 넘겨받은 날들 안에서만 찾고(배정은 한 달씩 넘겨줍니다), 2주를 넘지 않습니다.
- * 평일끼리, 토요일끼리만 바꿉니다.
- */
-function ceFindConflictSwap(days, from, step, exceptions) {
-  var a = days[from];
-  for (var j = from + step; j >= 0 && j < days.length; j += step) {
-    var b = days[j];
-    if (Math.abs(ceDayGap(a.iso, b.iso)) > CE_SWAP_MAX_DAYS) break;   // 2주 넘게 찾지 않습니다
-    if (!b.broadcast) continue;
-    if ((b.swapGroup || '') !== (a.swapGroup || '')) continue;
-    if (b.broadcast === a.preacher) continue;                 // 바꿔도 그날이 그대로 겹침
-    if (a.broadcast === b.preacher) continue;                 // 상대 날에 새 충돌이 생김
-    if (!ceIsAvailable(b.broadcast, a.iso, CE_ROLE.BROADCAST, exceptions)) continue;
-    if (!ceIsAvailable(a.broadcast, b.iso, CE_ROLE.BROADCAST, exceptions)) continue;
-    return b;
-  }
-  return null;
-}
-
-/**
  * 그 날짜가 든 주의 시작(월요일) 을 돌려줍니다.
  * 표가 월~토 한 묶음이라 '같은 주' 를 이 기준으로 봅니다.
  */
@@ -236,63 +217,24 @@ function ceWeekStart(iso) {
   return ceIso(ceAddDays(d, -(dow === 0 ? 6 : dow - 1)));
 }
 
-/* 맞바꿀 상대를 찾는 범위. 계산 구간 끝에 닿지 않도록 날짜로 못박아 둡니다.
-   이 범위 안에서만 찾으므로 어느 달에서 계산해도 결과가 같습니다. */
-var CE_SWAP_MAX_DAYS = 14;
-
 /** 두 날짜 사이 날수 */
 function ceDayGap(isoA, isoB) {
   return Math.round((ceParseIso(isoB).getTime() - ceParseIso(isoA).getTime()) / 86400000);
 }
 
-/**
- * 같은 날 설교자와 방송실이 같은 사람이면 방송실을 다음날과 맞바꿉니다.
- * 맞바꾼 결과가 또 겹치거나 휴가와 부딪히면 그 다음날로 밀어서 찾습니다.
- * 2주 안에서 찾고, 못 찾으면 그대로 두고 경고를 남깁니다.
- */
-function ceResolveConflicts(days, exceptions) {
-  for (var i = 0; i < days.length; i++) {
-    var a = days[i];
-    if (!a.preacher || !a.broadcast) continue;
-    if (a.preacher !== a.broadcast) continue;
-
-    // 뒤쪽(다음 날부터)을 먼저 보고, 막히면 앞쪽을 거슬러 봅니다.
-    // 금요일에 겹치면 토요일을 건너뛰고 다음 월요일과 바뀝니다.
-    var b = ceFindConflictSwap(days, i, 1, exceptions) ||
-            ceFindConflictSwap(days, i, -1, exceptions);
-    var done = false;
-    if (b) {
-      var tmp = a.broadcast;
-      a.broadcast = b.broadcast;
-      b.broadcast = tmp;
-      a.swapNote = b.iso + ' 과 맞바꿈';
-      b.swapNote = a.iso + ' 과 맞바꿈';
-      done = true;
-    }
-    if (!done) {
-      a.warning = a.swapGroup === 'sat'
-        ? '설교자와 방송실이 겹치는데 맞바꿀 토요일을 찾지 못했습니다'
-        : '설교자와 방송실이 겹치는데 맞바꿀 평일을 찾지 못했습니다';
-    }
-  }
-  return days;
-}
-
-
 /* ------------------------------------------------------------------ */
 /* 전체 배정                                                           */
-/* 한 사람이 그 달 같은 요일에 설 수 있는 횟수 (설교·방송실 각각) */
+/* 한 사람이 그 달 같은 요일에 설교할 수 있는 횟수 */
 var CE_SAME_DOW_MAX = 2;
 
-/* 메모는 표의 줄마다 따로 붙여야 하므로 역할별로 담아 둡니다. */
+/* 메모를 붙일 자리와 문구 */
 var CE_SAME_DOW_FIELDS = {
-  preacher: { note: 'dowNoteSermon', warn: 'dowWarnSermon', label: '설교', is: '가' },
-  broadcast: { note: 'dowNoteBroadcast', warn: 'dowWarnBroadcast', label: '방송실', is: '이' }
+  preacher: { note: 'dowNoteSermon', warn: 'dowWarnSermon', label: '설교', is: '가' }
 };
 
 /**
- * 같은 사람이 그 달 같은 요일에 세 번 이상 걸리면,
- * 세 번째부터 다른 요일 담당자와 순서를 바꿉니다. 설교와 방송실에 따로 겁니다.
+ * 같은 사람이 그 달 같은 요일에 세 번 이상 설교하게 되면,
+ * 세 번째부터 다른 요일 설교자와 순서를 바꿉니다.
  *
  * 평일(월~금)끼리만 봅니다. 토요일은 명단이 따로 돌고 그 묶음 안에는
  * 토요일밖에 없어서, 순서를 어떻게 바꿔도 요일이 달라지지 않습니다.
@@ -360,11 +302,10 @@ function ceEnforceSameDowLimit(days, field, role, exceptions) {
  *   step  1 = 다음 날부터 뒤로,  -1 = 지난 날부터 앞으로
  * 같은 달 안에서, 요일이 다른 평일 중에서 찾습니다.
  * 맞바꾼 뒤 어느 쪽도 같은 요일 두 번을 넘지 않아야 하고,
- * 그날 설교자와 방송실이 겹치게 되거나 휴가와 부딪히면 넘어갑니다.
+ * 휴가와 부딪히면 넘어갑니다.
  */
 function ceFindSameDowSwap(days, from, step, tally, field, role, exceptions) {
   var a = days[from];
-  var other = field === 'preacher' ? 'broadcast' : 'preacher';
   var month = a.iso.slice(0, 7);
   function count(iso, dow, name) {
     var m = iso.slice(0, 7);
@@ -377,7 +318,6 @@ function ceFindSameDowSwap(days, from, step, tally, field, role, exceptions) {
     if (b.dow === a.dow) continue;                 // 같은 요일끼리 바꾸면 뜻이 없습니다
     if (count(a.iso, a.dow, b[field]) + 1 > CE_SAME_DOW_MAX) continue;
     if (count(b.iso, b.dow, a[field]) + 1 > CE_SAME_DOW_MAX) continue;
-    if (b[field] === a[other] || a[field] === b[other]) continue;
     if (!ceIsAvailable(b[field], a.iso, role, exceptions)) continue;
     if (!ceIsAvailable(a[field], b.iso, role, exceptions)) continue;
     return b;
@@ -411,7 +351,7 @@ function ceStartAfterServed(list, served) {
   var n = list.length;
   var last = seq[seq.length - 1];
   var best = -1;
-  var bestScore = -1;
+  var bestScore = -Infinity;
   for (var p = 0; p < n; p++) {
     if (list[p] !== last) continue;
     var score = ceAlignBackward(list, p, seq);
@@ -423,6 +363,8 @@ function ceStartAfterServed(list, served) {
 /**
  * 명단 p 자리에서 거꾸로 걸어가며, 지난달에 선 순서(seq)와 얼마나 맞는지 셉니다.
  * 휴가로 한두 사람 건너뛴 경우를 생각해 명단을 세 칸까지 거슬러 찾아봅니다.
+ * 맞을수록 높고, 건너뛴 칸이 많을수록 조금씩 깎습니다. 그래야 (하프) 가 있어
+ * 같은 이름이 두 바퀴에 다 나오는 명단에서도 실제로 돈 바퀴를 고릅니다.
  */
 function ceAlignBackward(list, p, seq) {
   var n = list.length;
@@ -431,10 +373,58 @@ function ceAlignBackward(list, p, seq) {
   for (var k = seq.length - 2; k >= 0; k--) {
     for (var g = 1; g <= 3; g++) {
       var x = ((cursor - g) % n + n) % n;
-      if (list[x] === seq[k]) { score++; cursor = x; break; }
+      if (list[x] === seq[k]) { score += 10 - (g - 1); cursor = x; break; }
     }
   }
   return score;
+}
+
+/* ------------------------------------------------------------------ */
+/* (하프) - 두 바퀴에 한 번만 서는 사람                                  */
+/* ------------------------------------------------------------------ */
+
+var CE_HALF_MARK = /\s*[(（]\s*(하프|half)\s*[)）]\s*$/i;
+
+/** '홍길동(하프)' -> { name: '홍길동', half: true } */
+function ceParseRosterName(raw) {
+  var s = String(raw == null ? '' : raw).trim();
+  if (CE_HALF_MARK.test(s)) return { name: s.replace(CE_HALF_MARK, '').trim(), half: true };
+  return { name: s, half: false };
+}
+
+/**
+ * 로테이션 탭에 적힌 명단을 실제로 도는 순서로 풉니다.
+ *
+ * 이름 옆에 (하프) 라고 적은 사람은 두 바퀴에 한 번만 섭니다.
+ * 그래서 (하프) 가 있으면 두 바퀴를 이어 붙인 명단으로 돌립니다.
+ *   [가, 나(하프), 다]  ->  [가, 나, 다,  가, 다]
+ * (하프) 가 여럿이면 첫째 바퀴·둘째 바퀴에 번갈아 나눠 넣어
+ * 두 바퀴 길이가 비슷하게 유지되게 합니다.
+ *   [가, 나(하프), 다, 라(하프)]  ->  [가, 나, 다,  가, 다, 라]
+ * (하프) 가 없으면 적은 그대로입니다.
+ */
+function ceExpandHalf(rawList) {
+  var items = [];
+  var halfCount = 0;
+  for (var i = 0; i < (rawList || []).length; i++) {
+    var it = ceParseRosterName(rawList[i]);
+    if (!it.name) continue;
+    if (it.half) { it.lap = halfCount % 2; halfCount++; }
+    items.push(it);
+  }
+  var out = [];
+  var j;
+  if (!halfCount) {
+    for (j = 0; j < items.length; j++) out.push(items[j].name);
+    return out;
+  }
+  for (var lap = 0; lap < 2; lap++) {
+    for (j = 0; j < items.length; j++) {
+      if (items[j].half && items[j].lap !== lap) continue;
+      out.push(items[j].name);
+    }
+  }
+  return out;
 }
 
 /**
@@ -442,7 +432,7 @@ function ceAlignBackward(list, p, seq) {
  * 저장된 포인터를 쓰지 않으므로 몇 번을 다시 돌려도 결과가 같습니다.
  *
  * cfg        : { anchor, dawnDows, doorDows }
- * rotations  : { sermon: [], broadcast: [], door: [] }
+ * rotations  : { sermon: [], satSermon: [], door: [], praise: [], holidaySermon: [], usher: [] }
  * exceptions : [{ name, start, end, role }]
  *
  * 반환: { byIso: { 'YYYY-MM-DD': {...} }, dawnDays: [...], doorDays: [...] }
@@ -464,8 +454,7 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr) {
 
   // 명단마다 자기 순번을 따로 갖습니다.
   var ptr = {
-    sermon: 0, broadcast: 0, satSermon: 0, satBroadcast: 0, door: 0, praise: 0,
-    holidaySermon: 0, holidayBroadcast: 0, usher: 0
+    sermon: 0, satSermon: 0, door: 0, praise: 0, holidaySermon: 0, usher: 0
   };
 
   function has(key) {
@@ -480,16 +469,14 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr) {
   var seenMonth = '';
   var monthFrom = 0;            // 지금 달이 dawnDays 어디서 시작했는지
 
-  /* 방송실 교대·같은 요일 정리는 한 달 안에서만 합니다. 그래야 각 달 표가
+  /* 같은 요일 정리는 한 달 안에서만 합니다. 그래야 각 달 표가
      그 달 시작 순번만으로 정해지고, 다음 달 계산이 지난달 표를 흔들지 않습니다.
-     교대는 '자리 맞바꿈' 이라 순번은 그대로 이어집니다. */
+     맞바꿈은 '자리 바꿈' 이라 순번은 그대로 이어집니다. */
   function finishMonth() {
     var days = dawnDays.slice(monthFrom);
     if (!days.length) return;
-    ceResolveConflicts(days, ex);
-    // 수요백업·토요백업은 그날 설교자·방송실과 겹쳐도 그대로 둡니다. 명단 순서가 우선입니다.
+    // 기도 백업은 그날 설교자와 겹쳐도 그대로 둡니다. 명단 순서가 우선입니다.
     ceEnforceSameDowLimit(days, 'preacher', CE_ROLE.SERMON, ex);
-    ceEnforceSameDowLimit(days, 'broadcast', CE_ROLE.BROADCAST, ex);
     monthFrom = dawnDays.length;
   }
 
@@ -529,7 +516,7 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr) {
 
   /**
    * 현관안내는 한 주에 여러 명을 세웁니다.
-   * busy 에 든 사람(그 주 수요백업·토요백업)과 이미 뽑은 사람은 건너뜁니다.
+   * busy 에 든 사람(그 주 기도 백업)과 이미 뽑은 사람은 건너뜁니다.
    * 건너뛴 사람의 차례는 소모되지 않아 다음 주에 그대로 돌아옵니다.
    */
   function takeMany(key, iso, role, count, busy) {
@@ -553,44 +540,31 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr) {
 
     if (dawnDows.indexOf(dow) >= 0) {
       var sermonKey = groupFor(dow, 'sermon', 'satSermon');
-      var broadcastKey = groupFor(dow, 'broadcast', 'satBroadcast');
 
       var holSermon = ceIsHoliday(iso, CE_ROLE.SERMON, ex);
-      var holBroadcast = ceIsHoliday(iso, CE_ROLE.BROADCAST, ex);
       var blankSermon = ceIsBlank(iso, CE_ROLE.SERMON, ex);
-      var blankBroadcast = ceIsBlank(iso, CE_ROLE.BROADCAST, ex);
       var offSermon = holSermon || blankSermon;
-      var offBroadcast = holBroadcast || blankBroadcast;
 
       // 휴일로 잡은 날은 휴일 명단으로 돕니다. 그 명단이 비어 있으면 빈칸으로 둡니다.
       // '빈칸' 으로 잡은 날은 휴일 명단도 쓰지 않고 그냥 비웁니다.
       if (holSermon) sermonKey = 'holidaySermon';
-      if (holBroadcast) broadcastKey = 'holidayBroadcast';
 
       var preacher = (blankSermon || (holSermon && !has('holidaySermon')))
         ? '' : take(sermonKey, iso, CE_ROLE.SERMON);
-      var broadcast = (blankBroadcast || (holBroadcast && !has('holidayBroadcast')))
-        ? '' : take(broadcastKey, iso, CE_ROLE.BROADCAST);
 
       dawnDays.push({
         iso: iso,
         dow: dow,
         preacher: preacher,
-        broadcast: broadcast,
         offSermon: offSermon,
-        offBroadcast: offBroadcast,
         blankSermon: blankSermon,
-        blankBroadcast: blankBroadcast,
         // 명단 자체가 비어 있으면 빈칸이 당연하므로 알리지 않습니다.
         // '빈칸' 으로 잡은 날도 비어 있는 것이 맞으므로 알리지 않습니다.
         // 명단은 있는데 전원 예외라 못 채운 경우만 표시합니다.
         gapSermon: !blankSermon && !preacher && has(sermonKey),
-        gapBroadcast: !blankBroadcast && !broadcast && has(broadcastKey),
         smGroup: sermonKey,
-        bcGroup: broadcastKey,
-        // 맞바꾸기는 휴일·토요일·평일을 갈라서 봅니다. 서로 다른 명단이기 때문입니다.
-        // 토요 명단을 비워 둬 평일 명단으로 돌더라도 토요일은 토요일끼리만 바꿉니다.
-        swapGroup: (offSermon || offBroadcast) ? 'holiday'
+        // 같은 요일 정리는 평일끼리만 봅니다. 휴일·토요일은 명단이 따로 돕니다.
+        swapGroup: offSermon ? 'holiday'
           : (satDows.indexOf(dow) >= 0 ? 'sat' : 'week')
       });
     }
@@ -609,7 +583,7 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr) {
 
     if (doorDows.indexOf(dow) >= 0) {
       // 현관안내는 그 주의 수요일을 기준으로 한 번, 두 명씩 세웁니다.
-      // 그 주 수요백업·토요백업과 겹치면 안 되므로, 자리만 잡아 두고
+      // 그 주 기도 백업(수·토)과 겹치면 안 되므로, 자리만 잡아 두고
       // 그 주 배정이 다 끝난 뒤에 아래에서 한꺼번에 뽑습니다.
       usherWeeks.push({
         iso: iso, dow: dow, ushers: [],
@@ -633,7 +607,7 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr) {
 
   finishMonth();
 
-  /* 현관안내는 수요일과 토요일 현관을 함께 맡으므로, 그 주 수요백업·토요백업으로
+  /* 현관안내는 수요일과 토요일 현관을 함께 맡으므로, 그 주 기도 백업으로
      이미 선 사람은 세울 수 없습니다. 토요일이 수요일보다 뒤에 오기 때문에
      그 주 배정이 다 끝난 지금 뽑습니다. 현관안내 순번은 주 단위로만 돌아가므로
      나중에 뽑아도 결과는 늘 같습니다. */
@@ -667,20 +641,18 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr) {
     uw.gapUsher = !uw.offUsher && has('usher') && uw.ushers.length < CE_USHER_PER_WEEK;
   }
 
-  // 겹침 교대와 같은 요일 정리는 달마다 finishMonth 에서 이미 했습니다.
+  // 같은 요일 정리는 달마다 finishMonth 에서 이미 했습니다.
 
   var byIso = {};
   function slot(iso) {
     if (!byIso[iso]) {
       byIso[iso] = {
-        iso: iso, preacher: '', broadcast: '', door: '', praise: '',
+        iso: iso, preacher: '', door: '', praise: '',
         doors: [], praises: [], ushers: [],
-        offSermon: false, offBroadcast: false, offDoor: false, offPraise: false, offUsher: false,
-        blankSermon: false, blankBroadcast: false, blankDoor: false, blankPraise: false,
-        gapSermon: false, gapBroadcast: false, gapDoor: false, gapPraise: false, gapUsher: false,
-        swapNote: '', warning: '',
-        dowNoteSermon: '', dowNoteBroadcast: '',
-        dowWarnSermon: '', dowWarnBroadcast: ''
+        offSermon: false, offDoor: false, offPraise: false, offUsher: false,
+        blankSermon: false, blankDoor: false, blankPraise: false,
+        gapSermon: false, gapDoor: false, gapPraise: false, gapUsher: false,
+        dowNoteSermon: '', dowWarnSermon: ''
       };
     }
     return byIso[iso];
@@ -691,19 +663,11 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr) {
     var day = dawnDays[i];
     var cell = slot(day.iso);
     cell.preacher = day.preacher;
-    cell.broadcast = day.broadcast;
     cell.offSermon = !!day.offSermon;
-    cell.offBroadcast = !!day.offBroadcast;
     cell.blankSermon = !!day.blankSermon;
-    cell.blankBroadcast = !!day.blankBroadcast;
     cell.gapSermon = !!day.gapSermon;
-    cell.gapBroadcast = !!day.gapBroadcast;
-    cell.swapNote = day.swapNote || '';
-    cell.warning = day.warning || '';
     cell.dowNoteSermon = day.dowNoteSermon || '';
-    cell.dowNoteBroadcast = day.dowNoteBroadcast || '';
     cell.dowWarnSermon = day.dowWarnSermon || '';
-    cell.dowWarnBroadcast = day.dowWarnBroadcast || '';
   }
   for (i = 0; i < doorDays.length; i++) {
     var wd = doorDays[i];
@@ -803,16 +767,16 @@ if (typeof module !== 'undefined') {
     ceIsHolidayForRoleOnly: ceIsHolidayForRoleOnly,
     ceIsAvailable: ceIsAvailable,
     cePickNext: cePickNext,
-    ceResolveConflicts: ceResolveConflicts,
     ceEnforceSameDowLimit: ceEnforceSameDowLimit,
     CE_SAME_DOW_MAX: CE_SAME_DOW_MAX,
     ceWeekStart: ceWeekStart,
     ceDayGap: ceDayGap,
-    CE_SWAP_MAX_DAYS: CE_SWAP_MAX_DAYS,
     CE_USHER_PER_WEEK: CE_USHER_PER_WEEK,
     CE_SPECIAL_PER_DAY: CE_SPECIAL_PER_DAY,
     CE_NAME_JOIN: CE_NAME_JOIN,
     ceStartAfterServed: ceStartAfterServed,
+    ceParseRosterName: ceParseRosterName,
+    ceExpandHalf: ceExpandHalf,
     ceBuildSchedule: ceBuildSchedule,
     ceMonthGrid: ceMonthGrid
   };
