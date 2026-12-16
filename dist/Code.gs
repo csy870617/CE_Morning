@@ -1047,6 +1047,8 @@ function ceCellToIso(v) {
 /* ------------------------------------------------------------------ */
 
 var CE_BACKUP_DOWS_KEY = '기도 백업 요일';
+/* 이 달은 지난달 표와 상관없이 모든 명단을 맨 위 사람부터 다시 시작합니다 (리셋) */
+var CE_RESTART_KEY = '처음부터 시작하는 달';
 /* 예전 설정 이름 (수요일·토요일 기도 백업을 따로 돌리던 때) */
 var CE_OLD_BACKUP_WED_KEYS = ['기도 백업(수) 요일', '수요백업 요일', '수요현관 요일', '수요저녁 요일'];
 var CE_OLD_BACKUP_SAT_KEYS = ['기도 백업(토) 요일', '토요백업 요일', '토요찬양 요일'];
@@ -1112,8 +1114,21 @@ function ceReadConfig() {
     });
   }
 
+  // 리셋한 달. 비어 있으면 늘 지난달에 이어서 돕니다.
+  var restartRaw = map[CE_RESTART_KEY];
+  var restartYm = '';
+  if (restartRaw !== undefined && String(restartRaw).trim() !== '') {
+    var rym = ceParseYearMonth(restartRaw);
+    if (!rym) {
+      throw new Error('"' + CE_TAB.SETTINGS + '" 탭의 [' + CE_RESTART_KEY + '] 을 알아볼 수 없습니다. ' +
+        '2027-01 처럼 적거나 비워 두세요. (지금 적힌 값: ' + String(restartRaw).trim() + ')');
+    }
+    restartYm = ceFormatYearMonth(rym.year, rym.month);
+  }
+
   return {
     anchor: anchor,
+    restartYm: restartYm,
     dawnDows: dows(['새벽예배 요일'], '월,화,수,목,금,토', '새벽예배 요일'),
     satDows: dows(['토요 별도 요일', '토요별도 요일'], '토', '토요 별도 요일'),
     backupDows: ceBackupDows({ backupDows: backupDows })
@@ -1679,6 +1694,13 @@ function ceGenerateMonth(year, month) {
   // 자리 번호가 아니라 이름으로 잇기 때문에, 그 사이 명단이 바뀌어도
   // 지난달 표는 흔들리지 않고 새 달은 새 명단으로 이어 갑니다.
   var starts = ceStartsFromSheets(year, month, cfg, rot, ex);
+  // 다음 달이 리셋한 달이면, 이 표 마지막 줄에 보이는 그 달 날짜도 맨 위부터 그립니다.
+  // 그래야 두 표가 같은 날짜에 같은 이름을 보여 줍니다.
+  var thisYm = ceFormatYearMonth(year, month);
+  if (cfg.restartYm && cfg.restartYm > thisYm && !starts[cfg.restartYm]) {
+    var after = ceStartsFromSheets(Number(cfg.restartYm.slice(0, 4)), Number(cfg.restartYm.slice(5, 7)), cfg, rot, ex);
+    if (after[cfg.restartYm]) starts[cfg.restartYm] = after[cfg.restartYm];
+  }
 
   // 격자보다 한 달 더 계산합니다. 마지막 주 겹침이 구간 밖을 못 봐서
   // 같은 날짜가 달마다 달라지는 일을 막습니다. 그리는 것은 격자 범위만입니다.
@@ -1698,7 +1720,22 @@ function ceGenerateMonth(year, month) {
       .concat(ceSwapSummaryNotes(sched, grid))
       .concat(ceHalfNotes(rot))
       .concat(cePastMonthNotes(year, month))
+      .concat(ceRestartNotes(year, month, cfg))
   };
+}
+
+/** 리셋한 달이면 맨 위부터 시작했다고 알려 줍니다. */
+function ceRestartNotes(year, month, cfg) {
+  var ym = ceFormatYearMonth(year, month);
+  if (!cfg.restartYm) return [];
+  if (ym === cfg.restartYm) {
+    return ['이 달은 [' + CE_RESTART_KEY + '] 이라 모든 명단을 맨 위 사람부터 다시 시작했습니다. ' +
+      '다음 달부터는 이 달에 이어서 돕니다.'];
+  }
+  if (ym < cfg.restartYm) {
+    return ['[' + CE_RESTART_KEY + '] 이 ' + cfg.restartYm + ' 입니다. 이 달은 그보다 앞이라 리셋과 상관없이 지난달에 이어서 배정했습니다.'];
+  }
+  return [];
 }
 
 /**
@@ -1829,13 +1866,27 @@ function ceStartsFromSheets(year, month, cfg, rot, ex, memo) {
   var y = year;
   var m = month;
   var result = {};
+
+  // 리셋한 달: 지난달 표와 상관없이 모든 명단을 맨 위 사람부터 시작합니다.
+  if (cfg.restartYm && target === cfg.restartYm) {
+    var top = {};
+    for (var rk in rot) {
+      if (Object.prototype.hasOwnProperty.call(rot, rk) && Object.prototype.toString.call(rot[rk]) === '[object Array]') top[rk] = 0;
+    }
+    result[target] = top;
+    memo[target] = result;
+    return result;
+  }
   for (var guard = 0; guard < 36; guard++) {
     m--;
     if (m < 1) { m = 12; y--; }
     var ym = ceFormatYearMonth(y, m);
     if (ym < anchorYm) break;
+    // 리셋한 달보다 앞은 보지 않습니다. 그 달 표가 아직 없으면, 그 달을
+    // 맨 위부터 계산한 대로 이어 갑니다.
+    if (cfg.restartYm && ym < cfg.restartYm) break;
     var cells = ceReadMonthCells(ym);
-    if (!cells) continue;
+    if (!cells && !(cfg.restartYm && ym === cfg.restartYm)) continue;
 
     // 그 시트(ym)를 지금 명단으로 다시 계산해 봅니다. 그 달 시작은 그 앞 시트를 따릅니다.
     var ny = m === 12 ? y + 1 : y;
@@ -1843,7 +1894,7 @@ function ceStartsFromSheets(year, month, cfg, rot, ex, memo) {
     var nextYm = ceFormatYearMonth(ny, nm);
     var prevStarts = ceStartsFromSheets(y, m, cfg, rot, ex, memo);
     var expected = ceBuildSchedule(cfg, rot, ex, ceIso(ceMakeDate(ny, nm + 1, 0)), prevStarts);
-    var served = ceServedFromCells(ym, cells, expected);
+    var served = cells ? ceServedFromCells(ym, cells, expected) : {};
     var wanted = ceServedFromCells(ym, ceCellsFromSchedule(ym, expected), expected);
     var engineNext = expected.monthStart[nextYm] || {};
 
@@ -2584,7 +2635,12 @@ var CE_SETTING_ROWS = [
     '[현관안내] 날짜는 이 중 첫 요일로 잡습니다.',
     // 예전에는 수요일·토요일을 따로 적었습니다. 있으면 둘을 합쳐 이 항목 하나로 바꿉니다.
     ['기도 백업(수) 요일', '수요백업 요일', '수요현관 요일', '수요저녁 요일',
-     '기도 백업(토) 요일', '토요백업 요일', '토요찬양 요일'], true]
+     '기도 백업(토) 요일', '토요백업 요일', '토요찬양 요일'], true],
+  ['처음부터 시작하는 달', '',
+    '여기 적은 달(예: 2027-01)은 지난달 표와 상관없이 모든 명단을 맨 위 사람부터 다시 시작합니다. ' +
+    '메뉴 [로테이션 처음부터 다시 시작] 을 누르면 적어 드립니다. 그 앞 달 표는 그대로이고, ' +
+    '그 뒤 달은 이 달에 이어서 돕니다. 비워 두면 늘 지난달에 이어서 돕니다.',
+    []]
 ];
 
 /**
@@ -2604,7 +2660,8 @@ var CE_RULES = [
   ['휴일', '달력에 [휴일] 이라고 적은 날은 설교자를 [휴일(설교)] 명단에서 채우고 기도 백업은 비웁니다. 현관안내는 [휴일(현관안내)] 라고 적은 주만 비웁니다.'],
   ['빈칸', '달력에 [빈칸] 이라고 적은 날은 아무도 세우지 않고 칸을 비워 둡니다 (직접 입력).'],
   ['표 색깔', '회색 = 앞뒤 달 날짜,  연한 빨강 = 휴일·빈칸,  진한 빨강 = 채우지 못한 칸 (메모에 이유).'],
-  ['다시 만들 때', '같은 달을 다시 만들면 손으로 고친 칸은 덮어씁니다. 이미 나눠 드린 달은 되도록 다시 만들지 마세요.']
+  ['다시 만들 때', '같은 달을 다시 만들면 손으로 고친 칸은 덮어씁니다. 이미 나눠 드린 달은 되도록 다시 만들지 마세요.'],
+  ['리셋', '메뉴 [로테이션 처음부터 다시 시작] 으로 고른 달은 모든 명단이 맨 위 사람부터 다시 돕니다. 그 달 배정표를 만들 때 적용됩니다.']
 ];
 
 /** 규칙 안내를 그립니다. 이미 최신이면 아무것도 하지 않고 false 를 돌려줍니다. */
@@ -2930,6 +2987,7 @@ function onOpen() {
   SpreadsheetApp.getUi()
     .createMenu('새벽예배 배정')
     .addItem('새벽설교 배정표 만들기', 'ceMenuGenerate')
+    .addItem('로테이션 처음부터 다시 시작 (리셋)', 'ceMenuRestart')
     .addSeparator()
     .addItem('초기 설정 만들기', 'ceMenuSetup')
     .addToUi();
@@ -3054,6 +3112,61 @@ function ceMenuGenerate() {
   var ym = typed ? ceParseYearMonth(typed) : ceParseYearMonth(suggested);
   if (!ym) { ui.alert('YYYY-MM 형식으로 적어 주세요. 예) 2026-09'); return; }
   ceRunGenerate(ym.year, ym.month);
+}
+
+/**
+ * 리셋: 고른 달을 [설정] 탭 [처음부터 시작하는 달] 에 적어 둡니다.
+ * 그 달 배정표를 만들면 모든 명단이 맨 위 사람부터 다시 돕니다.
+ */
+function ceMenuRestart() {
+  var ui = SpreadsheetApp.getUi();
+  var now = new Date();
+  var suggested = ceFormatYearMonth(now.getFullYear(), now.getMonth() + 1);
+  var shown = ceStoreGetShownMonth() || ceCalendarYearMonth();
+  if (shown) suggested = ceFormatYearMonth(shown.year, shown.month);
+
+  var res = ui.prompt('로테이션 처음부터 다시 시작 (리셋)',
+    '어느 달부터 모든 명단을 맨 위 사람부터 다시 시작할까요?\n\n' +
+    '비워 두고 [확인] 을 누르면 ' + suggested + ' 부터 다시 시작합니다.\n' +
+    '그 앞 달 표는 그대로 둡니다.',
+    ui.ButtonSet.OK_CANCEL);
+  if (res.getSelectedButton() !== ui.Button.OK) return;
+
+  var typed = String(res.getResponseText() || '').trim();
+  var ym = typed ? ceParseYearMonth(typed) : ceParseYearMonth(suggested);
+  if (!ym) { ui.alert('YYYY-MM 형식으로 적어 주세요. 예) 2027-01'); return; }
+  try {
+    var target = ceSetRestartMonth(ym.year, ym.month);
+    ui.alert('[' + target + '] 부터 로테이션을 처음부터 다시 시작하도록 해 두었습니다.\n\n' +
+      '이제 [새벽설교 배정표 만들기] 로 ' + target + ' 를 만들면 모든 명단이 맨 위 사람부터 섭니다.\n' +
+      '다음 달부터는 그 달에 이어서 돕니다.\n\n' +
+      '취소하려면 [설정] 탭의 [' + CE_RESTART_KEY + '] 칸을 비워 주세요.');
+  } catch (e) {
+    ui.alert('오류: ' + e.message);
+  }
+}
+
+/** [설정] 탭에 리셋할 달을 적습니다. 항목이 없으면 초기 설정으로 먼저 만듭니다. */
+function ceSetRestartMonth(year, month) {
+  var target = ceFormatYearMonth(year, month);
+  var sh = ceSheet(CE_TAB.SETTINGS, false);
+  if (!sh) throw new Error('"' + CE_TAB.SETTINGS + '" 탭이 없습니다. 메뉴에서 [초기 설정 만들기] 를 먼저 눌러 주세요.');
+  var row = ceFindSettingRow(sh, CE_RESTART_KEY);
+  if (!row) {
+    ceUpgradeSettings();
+    row = ceFindSettingRow(sh, CE_RESTART_KEY);
+  }
+  sh.getRange(row, 2).setNumberFormat('@').setValue(target);
+  return target;
+}
+
+function ceFindSettingRow(sh, key) {
+  var last = Math.max(sh.getLastRow(), 1);
+  var vals = sh.getRange(1, 1, last, 1).getValues();
+  for (var r = 0; r < vals.length; r++) {
+    if (String(vals[r][0] == null ? '' : vals[r][0]).trim() === key) return r + 1;
+  }
+  return 0;
 }
 
 function ceRunGenerate(year, month) {

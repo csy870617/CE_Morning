@@ -123,6 +123,8 @@ function ceCellToIso(v) {
 /* ------------------------------------------------------------------ */
 
 var CE_BACKUP_DOWS_KEY = '기도 백업 요일';
+/* 이 달은 지난달 표와 상관없이 모든 명단을 맨 위 사람부터 다시 시작합니다 (리셋) */
+var CE_RESTART_KEY = '처음부터 시작하는 달';
 /* 예전 설정 이름 (수요일·토요일 기도 백업을 따로 돌리던 때) */
 var CE_OLD_BACKUP_WED_KEYS = ['기도 백업(수) 요일', '수요백업 요일', '수요현관 요일', '수요저녁 요일'];
 var CE_OLD_BACKUP_SAT_KEYS = ['기도 백업(토) 요일', '토요백업 요일', '토요찬양 요일'];
@@ -188,8 +190,21 @@ function ceReadConfig() {
     });
   }
 
+  // 리셋한 달. 비어 있으면 늘 지난달에 이어서 돕니다.
+  var restartRaw = map[CE_RESTART_KEY];
+  var restartYm = '';
+  if (restartRaw !== undefined && String(restartRaw).trim() !== '') {
+    var rym = ceParseYearMonth(restartRaw);
+    if (!rym) {
+      throw new Error('"' + CE_TAB.SETTINGS + '" 탭의 [' + CE_RESTART_KEY + '] 을 알아볼 수 없습니다. ' +
+        '2027-01 처럼 적거나 비워 두세요. (지금 적힌 값: ' + String(restartRaw).trim() + ')');
+    }
+    restartYm = ceFormatYearMonth(rym.year, rym.month);
+  }
+
   return {
     anchor: anchor,
+    restartYm: restartYm,
     dawnDows: dows(['새벽예배 요일'], '월,화,수,목,금,토', '새벽예배 요일'),
     satDows: dows(['토요 별도 요일', '토요별도 요일'], '토', '토요 별도 요일'),
     backupDows: ceBackupDows({ backupDows: backupDows })

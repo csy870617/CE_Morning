@@ -6,6 +6,7 @@ function onOpen() {
   SpreadsheetApp.getUi()
     .createMenu('새벽예배 배정')
     .addItem('새벽설교 배정표 만들기', 'ceMenuGenerate')
+    .addItem('로테이션 처음부터 다시 시작 (리셋)', 'ceMenuRestart')
     .addSeparator()
     .addItem('초기 설정 만들기', 'ceMenuSetup')
     .addToUi();
@@ -130,6 +131,61 @@ function ceMenuGenerate() {
   var ym = typed ? ceParseYearMonth(typed) : ceParseYearMonth(suggested);
   if (!ym) { ui.alert('YYYY-MM 형식으로 적어 주세요. 예) 2026-09'); return; }
   ceRunGenerate(ym.year, ym.month);
+}
+
+/**
+ * 리셋: 고른 달을 [설정] 탭 [처음부터 시작하는 달] 에 적어 둡니다.
+ * 그 달 배정표를 만들면 모든 명단이 맨 위 사람부터 다시 돕니다.
+ */
+function ceMenuRestart() {
+  var ui = SpreadsheetApp.getUi();
+  var now = new Date();
+  var suggested = ceFormatYearMonth(now.getFullYear(), now.getMonth() + 1);
+  var shown = ceStoreGetShownMonth() || ceCalendarYearMonth();
+  if (shown) suggested = ceFormatYearMonth(shown.year, shown.month);
+
+  var res = ui.prompt('로테이션 처음부터 다시 시작 (리셋)',
+    '어느 달부터 모든 명단을 맨 위 사람부터 다시 시작할까요?\n\n' +
+    '비워 두고 [확인] 을 누르면 ' + suggested + ' 부터 다시 시작합니다.\n' +
+    '그 앞 달 표는 그대로 둡니다.',
+    ui.ButtonSet.OK_CANCEL);
+  if (res.getSelectedButton() !== ui.Button.OK) return;
+
+  var typed = String(res.getResponseText() || '').trim();
+  var ym = typed ? ceParseYearMonth(typed) : ceParseYearMonth(suggested);
+  if (!ym) { ui.alert('YYYY-MM 형식으로 적어 주세요. 예) 2027-01'); return; }
+  try {
+    var target = ceSetRestartMonth(ym.year, ym.month);
+    ui.alert('[' + target + '] 부터 로테이션을 처음부터 다시 시작하도록 해 두었습니다.\n\n' +
+      '이제 [새벽설교 배정표 만들기] 로 ' + target + ' 를 만들면 모든 명단이 맨 위 사람부터 섭니다.\n' +
+      '다음 달부터는 그 달에 이어서 돕니다.\n\n' +
+      '취소하려면 [설정] 탭의 [' + CE_RESTART_KEY + '] 칸을 비워 주세요.');
+  } catch (e) {
+    ui.alert('오류: ' + e.message);
+  }
+}
+
+/** [설정] 탭에 리셋할 달을 적습니다. 항목이 없으면 초기 설정으로 먼저 만듭니다. */
+function ceSetRestartMonth(year, month) {
+  var target = ceFormatYearMonth(year, month);
+  var sh = ceSheet(CE_TAB.SETTINGS, false);
+  if (!sh) throw new Error('"' + CE_TAB.SETTINGS + '" 탭이 없습니다. 메뉴에서 [초기 설정 만들기] 를 먼저 눌러 주세요.');
+  var row = ceFindSettingRow(sh, CE_RESTART_KEY);
+  if (!row) {
+    ceUpgradeSettings();
+    row = ceFindSettingRow(sh, CE_RESTART_KEY);
+  }
+  sh.getRange(row, 2).setNumberFormat('@').setValue(target);
+  return target;
+}
+
+function ceFindSettingRow(sh, key) {
+  var last = Math.max(sh.getLastRow(), 1);
+  var vals = sh.getRange(1, 1, last, 1).getValues();
+  for (var r = 0; r < vals.length; r++) {
+    if (String(vals[r][0] == null ? '' : vals[r][0]).trim() === key) return r + 1;
+  }
+  return 0;
 }
 
 function ceRunGenerate(year, month) {

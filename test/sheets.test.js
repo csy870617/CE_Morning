@@ -99,7 +99,9 @@ test('설정 탭에 새 항목이 다 들어간다', () => {
   const set = ss.getSheetByName('설정');
   const keys = [];
   for (let r = 2; r <= set.getLastRow(); r++) if (set._get(r, 1)) keys.push(String(set._get(r, 1)));
-  assert.deepStrictEqual(keys, ['로테이션 시작일', '새벽예배 요일', '토요 별도 요일', '기도 백업 요일']);
+  assert.deepStrictEqual(keys, ['로테이션 시작일', '새벽예배 요일', '토요 별도 요일', '기도 백업 요일', '처음부터 시작하는 달']);
+  assert.strictEqual(String(set._get(6, 2)), '', '리셋할 달은 처음엔 비어 있다');
+  assert.strictEqual(ctx.ceReadConfig().restartYm, '');
   assert.strictEqual(String(set._get(5, 2)), '수,토');
 });
 
@@ -2039,7 +2041,8 @@ test('바로 전 버전(기도 백업 수·토 따로) 시트를 올리면 하�
   assert.ok(msg.indexOf('[기도 백업(토)] 열(D열) 삭제') >= 0, msg);
   assert.strictEqual(set._get(5, 1), '기도 백업 요일');
   assert.strictEqual(set._get(5, 2), '수,토');
-  assert.strictEqual(String(set._get(6, 1) || ''), '', '토요일 줄은 합쳐져 없어진다');
+  assert.strictEqual(String(set._get(6, 1) || ''), '처음부터 시작하는 달', '토요일 줄은 합쳐져 없어지고 새 항목이 그 아래 붙는다');
+  assert.strictEqual(String(set._get(7, 1) || ''), '');
   assert.strictEqual(rot._get(1, 3), '기도 백업');
   assert.deepStrictEqual(plain(ctx.ceReadRotations().backup), ['오권사']);
   assert.deepStrictEqual(plain(ctx.ceReadConfig().backupDows), [3, 6]);
@@ -2080,8 +2083,8 @@ test('예전 설정 탭에도 배정 규칙을 붙이고, 다시 눌러도 그�
   assert.strictEqual(set._get(2, 1), '로테이션 시작일');
   assert.strictEqual(set._get(2, 2), '2026-09-02');
   // 새 항목이 생겨도 규칙 안내 아래가 아니라 설정 항목 바로 아래에 붙는다
-  for (let r = 2; r <= 5; r++) assert.ok(set._get(r, 1), r + '행 A열이 비었다');
-  assert.strictEqual(String(set._get(6, 1) || ''), '');
+  for (let r = 2; r <= 6; r++) assert.ok(set._get(r, 1), r + '행 A열이 비었다');
+  assert.strictEqual(String(set._get(7, 1) || ''), '');
   // 누가 규칙 문구를 지워도 다시 누르면 되살아난다
   set._set(5, 6, '');
   ctx.__alerts.length = 0;
@@ -2090,12 +2093,153 @@ test('예전 설정 탭에도 배정 규칙을 붙이고, 다시 눌러도 그�
   assert.ok(ctx.__alerts.join('\n').indexOf('설명 1개를 최신 내용으로') >= 0, ctx.__alerts.join('\n'));
 });
 
-test('메뉴에는 배정표 만들기와 초기 설정 만들기만 있다', () => {
+/* ---------- 리셋: 로테이션을 처음부터 다시 ---------- */
+
+/** 월별 표에서 그 달 평일 설교자를 날짜 순으로 읽습니다. */
+function sermonsOf(sh, ym) {
+  const [y, m] = ym.split('-').map(Number);
+  const first = new Date(Date.UTC(y, m - 1, 1));
+  const back = first.getUTCDay() === 0 ? 6 : first.getUTCDay() - 1;
+  const start = new Date(first.getTime() - back * 86400000);
+  const out = [];
+  let base = 3, w = 0;
+  while (String(sh._get(base, 1)) === 'Date') {
+    for (let c = 2; c <= 7; c++) {
+      const iso = new Date(start.getTime() + (w * 7 + (c - 2)) * 86400000).toISOString().slice(0, 10);
+      if (iso.slice(0, 7) === ym) out.push({ iso, dow: c - 1, name: String(sh._get(base + 1, c) || '') });
+    }
+    base += 4; w++;
+  }
+  return out;
+}
+
+test('리셋한 달은 모든 명단이 맨 위 사람부터 시작한다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceGenerateMonth(2026, 9);
+  ctx.ceGenerateMonth(2026, 10);
+  // 그냥 이어 가면 11월 첫날은 맨 위 사람이 아니다
+  ctx.ceGenerateMonth(2026, 11);
+  const plainNov = sermonsOf(ss.getSheetByName('2026-11'), '2026-11');
+  assert.notStrictEqual(plainNov[0].name, '설1', '이어서 돌 때는 설1 부터가 아니다 (테스트 전제)');
+
+  assert.strictEqual(ctx.ceSetRestartMonth(2026, 11), '2026-11');
+  assert.strictEqual(ctx.ceReadConfig().restartYm, '2026-11');
+  const out = ctx.ceGenerateMonth(2026, 11);
+  const sh = ss.getSheetByName('2026-11');
+  const nov = sermonsOf(sh, '2026-11');
+  // 11/2(월)이 평일 첫날 → 설1, 이어서 설2 …
+  assert.deepStrictEqual(plain(nov.filter(d => d.dow <= 5).slice(0, 5).map(d => d.name)), ['설1', '설2', '설3', '설4', '설5']);
+  assert.strictEqual(nov.filter(d => d.dow === 6)[0].name, '토설1', '토요설교도 맨 위부터');
+  // 기도 백업·현관안내도 맨 위부터
+  // 11월 첫 기도 백업 주는 11/4(수) 블록 (첫 블록은 10/28 이 든 10월 몫)
+  const base = 7;
+  assert.strictEqual(String(sh._get(base, 4)), '4');
+  assert.deepStrictEqual(plain([sh._get(base + 2, 4), sh._get(base + 3, 4)].map(String)), ['백1', '백2']);
+  assert.strictEqual(String(sh._get(base + 1, 9)), '안1', '현관안내도 맨 위부터');
+  assert.ok(plain(out.notes).join('\n').indexOf('맨 위 사람부터 다시 시작했습니다') >= 0, plain(out.notes).join('\n'));
+});
+
+test('리셋한 달 다음 달은 리셋한 달에 이어서 돈다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceGenerateMonth(2026, 9);
+  ctx.ceSetRestartMonth(2026, 10);
+  ctx.ceGenerateMonth(2026, 10);
+  ctx.ceGenerateMonth(2026, 11);
+  const oct = sermonsOf(ss.getSheetByName('2026-10'), '2026-10').filter(d => d.dow <= 5);
+  const nov = sermonsOf(ss.getSheetByName('2026-11'), '2026-11').filter(d => d.dow <= 5);
+  const list = ['설1', '설2', '설3', '설4', '설5', '설6', '설7'];
+  // 10월 마지막 평일 설교자 다음 사람이 11월 첫 평일 (같은 요일 규칙으로 바뀐 경우는 순서 기준)
+  const lastIdx = (oct.length) % list.length;           // 10월 평일 수만큼 돌았다
+  assert.strictEqual(oct[0].name, '설1');
+  const novFirst = nov[0].name;
+  assert.strictEqual(novFirst, list[lastIdx], '11월은 10월에 이어서: ' + novFirst);
+  // 9월 표는 그대로
+  assert.ok(ss.getSheetByName('2026-09'));
+});
+
+test('리셋한 달 표가 아직 없어도 그 뒤 달은 리셋 기준으로 이어 간다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceGenerateMonth(2026, 9);
+  ctx.ceSetRestartMonth(2026, 10);
+  // 10월은 만들지 않고 11월부터 만든다
+  ctx.ceGenerateMonth(2026, 11);
+  const a = sermonsOf(ss.getSheetByName('2026-11'), '2026-11').map(d => d.name).join(',');
+  // 10월을 만든 뒤 11월을 만든 결과와 같아야 한다
+  const two = prepared(fullRotations());
+  two.ctx.ceGenerateMonth(2026, 9);
+  two.ctx.ceSetRestartMonth(2026, 10);
+  two.ctx.ceGenerateMonth(2026, 10);
+  two.ctx.ceGenerateMonth(2026, 11);
+  const b = sermonsOf(two.ss.getSheetByName('2026-11'), '2026-11').map(d => d.name).join(',');
+  assert.strictEqual(a, b);
+});
+
+test('리셋한 달보다 앞 달은 그대로 지난달에 이어서 만든다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceGenerateMonth(2026, 9);
+  ctx.ceGenerateMonth(2026, 10);
+  const before = sermonsOf(ss.getSheetByName('2026-10'), '2026-10').map(d => d.name).join(',');
+  ctx.ceSetRestartMonth(2026, 11);
+  const out = ctx.ceGenerateMonth(2026, 10);
+  const after = sermonsOf(ss.getSheetByName('2026-10'), '2026-10').map(d => d.name).join(',');
+  assert.strictEqual(after, before);
+  assert.ok(plain(out.notes).join('\n').indexOf('리셋과 상관없이') >= 0, plain(out.notes).join('\n'));
+});
+
+test('리셋한 달 앞 달 표의 마지막 줄(리셋한 달 날짜)도 같은 이름이다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceGenerateMonth(2026, 9);
+  ctx.ceGenerateMonth(2026, 10);
+  ctx.ceSetRestartMonth(2026, 12);
+  ctx.ceGenerateMonth(2026, 11);          // 마지막 줄이 11/30 ~ 12/5
+  ctx.ceGenerateMonth(2026, 12);
+  const nov = ss.getSheetByName('2026-11');
+  const dec = ss.getSheetByName('2026-12');
+  let last = 3;
+  while (String(nov._get(last + 4, 1)) === 'Date') last += 4;
+  assert.strictEqual(String(nov._get(last, 3)), '1', '11월 표 마지막 줄 화요일이 12/1');
+  assert.strictEqual(String(nov._get(last + 1, 3)), '설1', '12/1 은 맨 위 사람');
+  assert.strictEqual(String(dec._get(3, 3)), '1');
+  for (let c = 3; c <= 7; c++) {
+    assert.strictEqual(String(nov._get(last + 1, c)), String(dec._get(4, c)), c + '열 설교자가 두 표에서 다르다');
+  }
+});
+
+test('리셋 칸을 비우면 다시 지난달에 이어서 돈다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceGenerateMonth(2026, 9);
+  ctx.ceGenerateMonth(2026, 10);
+  const plainNov = (ctx.ceGenerateMonth(2026, 11), sermonsOf(ss.getSheetByName('2026-11'), '2026-11').map(d => d.name).join(','));
+  ctx.ceSetRestartMonth(2026, 11);
+  ctx.ceGenerateMonth(2026, 11);
+  const set = ss.getSheetByName('설정');
+  for (let r = 1; r <= set.getLastRow(); r++) if (set._get(r, 1) === '처음부터 시작하는 달') set._set(r, 2, '');
+  ctx.ceGenerateMonth(2026, 11);
+  assert.strictEqual(sermonsOf(ss.getSheetByName('2026-11'), '2026-11').map(d => d.name).join(','), plainNov);
+});
+
+test('리셋 칸에 알아볼 수 없는 값이 있으면 알려 준다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  const set = ss.getSheetByName('설정');
+  for (let r = 1; r <= set.getLastRow(); r++) if (set._get(r, 1) === '처음부터 시작하는 달') set._set(r, 2, '다음달');
+  assert.throws(() => ctx.ceReadConfig(), /처음부터 시작하는 달\] 을 알아볼 수 없습니다/);
+});
+
+test('리셋 메뉴는 달을 물어 설정에 적고 안내한다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.__prompt.text = '2027-01';
+  ctx.ceMenuRestart();
+  assert.strictEqual(ctx.ceReadConfig().restartYm, '2027-01');
+  const msg = ctx.__alerts.join('\n');
+  assert.ok(msg.indexOf('[2027-01] 부터 로테이션을 처음부터 다시 시작') >= 0, msg);
+});
+
+test('메뉴에는 배정표 만들기, 리셋, 초기 설정 만들기가 있다', () => {
   const { ctx } = load();
   ctx.onOpen();
   assert.strictEqual(ctx.__menus.length, 1);
   const labels = ctx.__menus[0].items.filter(i => !i.separator).map(i => i.label);
-  assert.deepStrictEqual(plain(labels), ['새벽설교 배정표 만들기', '초기 설정 만들기']);
+  assert.deepStrictEqual(plain(labels), ['새벽설교 배정표 만들기', '로테이션 처음부터 다시 시작 (리셋)', '초기 설정 만들기']);
 });
 
 console.log('\n' + passed + ' passed');

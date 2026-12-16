@@ -79,6 +79,13 @@ function ceGenerateMonth(year, month) {
   // 자리 번호가 아니라 이름으로 잇기 때문에, 그 사이 명단이 바뀌어도
   // 지난달 표는 흔들리지 않고 새 달은 새 명단으로 이어 갑니다.
   var starts = ceStartsFromSheets(year, month, cfg, rot, ex);
+  // 다음 달이 리셋한 달이면, 이 표 마지막 줄에 보이는 그 달 날짜도 맨 위부터 그립니다.
+  // 그래야 두 표가 같은 날짜에 같은 이름을 보여 줍니다.
+  var thisYm = ceFormatYearMonth(year, month);
+  if (cfg.restartYm && cfg.restartYm > thisYm && !starts[cfg.restartYm]) {
+    var after = ceStartsFromSheets(Number(cfg.restartYm.slice(0, 4)), Number(cfg.restartYm.slice(5, 7)), cfg, rot, ex);
+    if (after[cfg.restartYm]) starts[cfg.restartYm] = after[cfg.restartYm];
+  }
 
   // 격자보다 한 달 더 계산합니다. 마지막 주 겹침이 구간 밖을 못 봐서
   // 같은 날짜가 달마다 달라지는 일을 막습니다. 그리는 것은 격자 범위만입니다.
@@ -98,7 +105,22 @@ function ceGenerateMonth(year, month) {
       .concat(ceSwapSummaryNotes(sched, grid))
       .concat(ceHalfNotes(rot))
       .concat(cePastMonthNotes(year, month))
+      .concat(ceRestartNotes(year, month, cfg))
   };
+}
+
+/** 리셋한 달이면 맨 위부터 시작했다고 알려 줍니다. */
+function ceRestartNotes(year, month, cfg) {
+  var ym = ceFormatYearMonth(year, month);
+  if (!cfg.restartYm) return [];
+  if (ym === cfg.restartYm) {
+    return ['이 달은 [' + CE_RESTART_KEY + '] 이라 모든 명단을 맨 위 사람부터 다시 시작했습니다. ' +
+      '다음 달부터는 이 달에 이어서 돕니다.'];
+  }
+  if (ym < cfg.restartYm) {
+    return ['[' + CE_RESTART_KEY + '] 이 ' + cfg.restartYm + ' 입니다. 이 달은 그보다 앞이라 리셋과 상관없이 지난달에 이어서 배정했습니다.'];
+  }
+  return [];
 }
 
 /**
@@ -229,13 +251,27 @@ function ceStartsFromSheets(year, month, cfg, rot, ex, memo) {
   var y = year;
   var m = month;
   var result = {};
+
+  // 리셋한 달: 지난달 표와 상관없이 모든 명단을 맨 위 사람부터 시작합니다.
+  if (cfg.restartYm && target === cfg.restartYm) {
+    var top = {};
+    for (var rk in rot) {
+      if (Object.prototype.hasOwnProperty.call(rot, rk) && Object.prototype.toString.call(rot[rk]) === '[object Array]') top[rk] = 0;
+    }
+    result[target] = top;
+    memo[target] = result;
+    return result;
+  }
   for (var guard = 0; guard < 36; guard++) {
     m--;
     if (m < 1) { m = 12; y--; }
     var ym = ceFormatYearMonth(y, m);
     if (ym < anchorYm) break;
+    // 리셋한 달보다 앞은 보지 않습니다. 그 달 표가 아직 없으면, 그 달을
+    // 맨 위부터 계산한 대로 이어 갑니다.
+    if (cfg.restartYm && ym < cfg.restartYm) break;
     var cells = ceReadMonthCells(ym);
-    if (!cells) continue;
+    if (!cells && !(cfg.restartYm && ym === cfg.restartYm)) continue;
 
     // 그 시트(ym)를 지금 명단으로 다시 계산해 봅니다. 그 달 시작은 그 앞 시트를 따릅니다.
     var ny = m === 12 ? y + 1 : y;
@@ -243,7 +279,7 @@ function ceStartsFromSheets(year, month, cfg, rot, ex, memo) {
     var nextYm = ceFormatYearMonth(ny, nm);
     var prevStarts = ceStartsFromSheets(y, m, cfg, rot, ex, memo);
     var expected = ceBuildSchedule(cfg, rot, ex, ceIso(ceMakeDate(ny, nm + 1, 0)), prevStarts);
-    var served = ceServedFromCells(ym, cells, expected);
+    var served = cells ? ceServedFromCells(ym, cells, expected) : {};
     var wanted = ceServedFromCells(ym, ceCellsFromSchedule(ym, expected), expected);
     var engineNext = expected.monthStart[nextYm] || {};
 
