@@ -856,23 +856,71 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr, opts) {
   var bi;
   for (bi = 0; bi < backupDays.length; bi++) busyOnDay[backupDays[bi].iso] = backupDays[bi].backups;
 
+  /* 그 주 기도 백업이거나 빠지는 날이라 차례에서 건너뛴 현관안내는, 다음 주에 먼저 섭니다.
+     (건너뛴 채로 차례만 넘어가면, 기도 백업이 2주마다 같은 짝으로 돌 때 늘 그 주에 차례가 와서
+      한 사람이 계속 빠질 수 있습니다.) */
+  var usherOwed = [];
+  function takeUshers(days, busy) {
+    var out = [];
+    var blocked = (busy || []).slice();
+    var list = rot.usher || [];
+    var keep = [];
+    for (var o = 0; o < usherOwed.length; o++) {
+      var who = usherOwed[o];
+      if (list.indexOf(who) < 0) continue;                 // 명단에서 빠진 사람
+      if (out.length < CE_USHER_PER_WEEK && blocked.indexOf(who) < 0 &&
+          ceIsAvailableAll(who, days, CE_ROLE.USHER, ex)) {
+        out.push(who);
+        blocked.push(who);
+        lastUsed.usher = who;
+      } else {
+        keep.push(who);
+      }
+    }
+    while (out.length < CE_USHER_PER_WEEK) {
+      var picked = cePickNext(list, ptr.usher, days, CE_ROLE.USHER, ex, blocked);
+      if (!picked.name) break;
+      for (var sk = 0; sk < picked.skipped.length; sk++) {
+        if (keep.indexOf(picked.skipped[sk]) < 0) keep.push(picked.skipped[sk]);
+      }
+      ptr.usher = picked.ptr;
+      lastUsed.usher = picked.name;
+      out.push(picked.name);
+      blocked.push(picked.name);
+    }
+    usherOwed = keep;
+    return out;
+  }
+
   var usherMonth = '';
   for (bi = 0; bi < usherWeeks.length; bi++) {
     var uw = usherWeeks[bi];
     var uym = uw.iso.slice(0, 7);
     if (uym !== usherMonth) {
       usherMonth = uym;
-      if (monthPtr && monthPtr[uym] && monthPtr[uym].usher !== undefined) ptr.usher = monthPtr[uym].usher;
+      if (monthPtr && monthPtr[uym] && monthPtr[uym].usher !== undefined) {
+        ptr.usher = monthPtr[uym].usher;
+        // 지난달 표에서 정한 자리로 이을 때는 '다음 주에 먼저' 목록도 함께 받습니다 (없으면 비움).
+        usherOwed = monthPtr[uym].usherOwed ? monthPtr[uym].usherOwed.slice() : [];
+      }
+      if (cfg.restartYm && uym === cfg.restartYm) usherOwed = [];     // 리셋한 달은 맨 위부터
       // 현관안내는 날짜를 다 돈 뒤에 뽑으므로, 그 달 시작 순번도 여기서 적어 둡니다.
       if (!monthStart[uym]) monthStart[uym] = {};
-      monthStart[uym].usher = { idx: ptr.usher, last: lastUsed.usher || '' };
+      monthStart[uym].usher = { idx: ptr.usher, last: lastUsed.usher || '', owed: usherOwed.slice() };
     }
     if (snapAt && uw.iso >= snapAt) {
       if (!ptrAt) ptrAt = {};
-      if (ptrAt.usher === undefined) ptrAt.usher = ptr.usher;
+      if (ptrAt.usher === undefined) {
+        ptrAt.usher = ptr.usher;
+        ptrAt.usherOwed = usherOwed.slice();
+      }
     }
     if (rs && !rsUsherDone && uw.iso >= rs.iso) {
-      if (rs.ptr && rs.ptr.usher !== undefined) ptr.usher = rs.ptr.usher;
+      if (rs.ptr && rs.ptr.usher !== undefined) {
+        ptr.usher = rs.ptr.usher;
+        // 계산대로 이어 가는 경우에만 '다음 주에 먼저' 목록도 그대로 받습니다.
+        usherOwed = rs.ptr.usherOwed ? rs.ptr.usherOwed.slice() : [];
+      }
       rsUsherDone = true;
     }
     if (isFixedDay(uw.iso) && fixedHas('usher', ceWeekStart(uw.iso))) {
@@ -883,7 +931,7 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr, opts) {
       continue;
     }
     // 현관안내는 그 주 수요일·토요일(기도 백업 요일)을 함께 맡으므로,
-    // 그중 하루라도 빠지는 사람은 그 주를 건너뜁니다 (차례는 다음 바퀴에 돌아옵니다).
+    // 그중 하루라도 빠지는 사람은 그 주를 건너뛰고 다음 주에 먼저 섭니다 (takeUshers).
     // 리셋으로 나뉜 주는 1일 앞 날과 1일부터의 날을 따로 맡습니다.
     var uwWeek = ceWeekStart(uw.iso);
     var uwStart = ceParseIso(uwWeek);
@@ -902,7 +950,7 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr, opts) {
         if (onDay[un] && uw.busy.indexOf(onDay[un]) < 0) uw.busy.push(onDay[un]);
       }
     }
-    uw.ushers = uw.offUsher ? [] : takeMany('usher', uwDays, CE_ROLE.USHER, CE_USHER_PER_WEEK, uw.busy);
+    uw.ushers = uw.offUsher ? [] : takeUshers(uwDays, uw.busy);
     uw.gapUsher = !uw.offUsher && has('usher') && uw.ushers.length < CE_USHER_PER_WEEK;
   }
 
@@ -2173,6 +2221,10 @@ function ceKeepPlan(year, month, cfg, rot, ex, starts, buildEnd, keepUntil, cell
   var ordered = ceServedFromCells(ym, cells, expected, true, cut);
   var wanted = ceServedFromCells(ym, ceCellsFromSchedule(ym, expected), expected, false, cut);
   var ptr = ceChoosePointers(rot, served, ordered, wanted, expected.ptrAt || {});
+  // 현관안내를 계산대로 이어 가면, 그때 '다음 주에 먼저' 설 사람도 계산대로 넘깁니다.
+  if (expected.ptrAt && expected.ptrAt.usherOwed && ptr.usher === expected.ptrAt.usher) {
+    ptr.usherOwed = expected.ptrAt.usherOwed.slice();
+  }
 
   return { cut: cut, fixed: fixed, resume: { iso: next, ptr: ptr } };
 }
@@ -2542,6 +2594,10 @@ function ceStartsFromSheets(year, month, cfg, rot, ex, memo) {
     }
 
     var starts = ceChoosePointers(rot, served, ordered, wanted, enginePtr);
+    // 현관안내를 계산대로 이어 가면, 그 달 초에 '다음 주에 먼저' 설 사람도 계산대로 넘깁니다.
+    if (engineNext.usher && engineNext.usher.owed && starts.usher === enginePtr.usher) {
+      starts.usherOwed = engineNext.usher.owed.slice();
+    }
     result = {};
     result[nextYm] = starts;
     break;
@@ -3043,8 +3099,9 @@ function ceWriteUsherBlock(sh, base, week, sched, cfg, borrowed, fromIso, before
     days.push(cell.day);
   }
 
+  // 글자로 적어 둡니다. '(2)' 처럼 날이 하나면 시트가 음수 -2 로 바꿔 버립니다.
   var label = '(' + days.join(',') + ')';
-  sh.getRange(base, CE_OUT.USHER_COL).setValue(label)
+  sh.getRange(base, CE_OUT.USHER_COL).setNumberFormat('@').setValue(label)
     .setBackground(CE_COLOR.HEAD_BG).setFontColor('#ffffff')
     .setFontWeight('bold').setHorizontalAlignment('center');
 
@@ -3493,7 +3550,7 @@ var CE_RULES = [
   ['차례', '[로테이션] 탭 명단을 위에서 아래로 차례대로 돌립니다. 새 달은 지난달 표의 마지막 사람 다음부터 이어집니다. 지난달 표에서 손으로 날짜만 맞바꾼 것은 원래 차례대로 잇습니다.'],
   ['설교', '평일은 [설교], 토요일은 [토요설교] 명단으로 돕니다. 한 사람이 한 달에 월요일은 1번, 다른 요일은 2번까지만 — 넘치면 다음 날 설교자와 맞바꿉니다.'],
   ['기도 백업', '한 주에 두 명이 그 주 수요일·토요일을 함께 맡고, 다음 주에는 다음 두 명이 맡습니다. 그 주에 하루라도 못 서는 사람은 그 주를 건너뛰고 다음 주에 먼저 섭니다.'],
-  ['현관안내', '한 주에 두 명이 그 주 수요일·토요일을 맡습니다. 그 주 기도 백업 두 사람과는 겹치지 않게 하고, 설교자와는 겹쳐도 됩니다. 그 주에 하루라도 못 서는 사람은 그 주를 건너뜁니다.'],
+  ['현관안내', '한 주에 두 명이 그 주 수요일·토요일을 맡습니다. 그 주 기도 백업 두 사람과는 겹치지 않게 하고, 설교자와는 겹쳐도 됩니다. 그 주에 하루라도 못 서는 사람이나 그 주 기도 백업이라 건너뛴 사람은 다음 주에 먼저 섭니다.'],
   ['(하프)', '명단에서 이름 옆에 (하프) 를 붙이면 두 바퀴에 한 번, 첫 바퀴에만 섭니다.'],
   ['빠지는 사람', '[달력(예외자)] 날짜 아래 칸에 이름을 적으면 그날은 다음 사람이 서고, 빠진 사람 차례는 다음에 돌아옵니다. 김집사(설교) 처럼 적으면 그 역할에서만 빠집니다.'],
   ['휴일', '달력에 [휴일] 이라고 적은 날은 설교자를 [휴일(설교)] 명단에서 채우고 기도 백업은 비웁니다. 현관안내는 [휴일(현관안내)] 라고 적은 주만 비웁니다.'],

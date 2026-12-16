@@ -584,9 +584,11 @@ test('겹쳐서 건너뛴 사람의 차례는 다음 주에 그대로 돌아온�
   // 1주차 기도 백업 안1·안2 -> 둘을 건너뛰고 안3·안4
   assert.deepStrictEqual(s.byIso['2026-09-02'].backups, ['안1', '안2']);
   assert.deepStrictEqual(s.usherWeeks[0].ushers, ['안3', '안4']);
-  // 2주차 기도 백업 안3·안4 -> 건너뛰었던 안1 이 다시 들어온다
+  // 2주차 기도 백업 안3·안4 -> 건너뛰었던 안1·안2 가 먼저 선다
   assert.deepStrictEqual(s.byIso['2026-09-09'].backups, ['안3', '안4']);
-  assert.deepStrictEqual(s.usherWeeks[1].ushers, ['안5', '안1']);
+  assert.deepStrictEqual(s.usherWeeks[1].ushers, ['안1', '안2']);
+  // 3주차 기도 백업 안1·안2 -> 차례대로 안5, 그리고 안3 (안1·안2 는 건너뛰어 다음 주에 먼저)
+  assert.deepStrictEqual(s.usherWeeks[2].ushers, ['안5', '안3']);
 });
 
 test('겹침을 빼고 나면 두 명이 안 되는 경우 있는 사람만 세우고 알려 준다', () => {
@@ -1101,12 +1103,12 @@ test('현관안내는 그 주 토요일에 빠지는 사람도 세우지 않는�
     usher: ['안1', '안2', '안3', '안4', '안5'] };
   const plainRun = R.ceBuildSchedule(CFG, rot, [], '2026-09-30');
   assert.deepStrictEqual(plainRun.byIso['2026-09-02'].ushers, ['안1', '안2'], '전제: 첫 주는 안1·안2');
-  // 안1 이 9/5(토)에만 빠짐 -> 9/2 주 현관안내에서 빠지고 다음 사람이 선다 (안1 은 다음 바퀴에)
+  // 안1 이 9/5(토)에만 빠짐 -> 9/2 주 현관안내에서 빠지고 다음 사람이 서며, 안1 은 다음 주에 먼저 선다
   const ex = [{ name: '안1', start: '2026-09-05', end: '2026-09-05', role: 'ALL' }];
   const s = R.ceBuildSchedule(CFG, rot, ex, '2026-09-30');
   assert.deepStrictEqual(s.byIso['2026-09-02'].ushers, ['안2', '안3']);
-  assert.deepStrictEqual(s.byIso['2026-09-09'].ushers, ['안4', '안5']);
-  assert.deepStrictEqual(s.byIso['2026-09-16'].ushers, ['안1', '안2']);
+  assert.deepStrictEqual(s.byIso['2026-09-09'].ushers, ['안1', '안4']);
+  assert.deepStrictEqual(s.byIso['2026-09-16'].ushers, ['안5', '안1']);
   // 현관안내만 콕 집어도 같다
   const ex2 = [{ name: '안1', start: '2026-09-05', end: '2026-09-05', role: 'USHER' }];
   assert.deepStrictEqual(R.ceBuildSchedule(CFG, rot, ex2, '2026-09-30').byIso['2026-09-02'].ushers, ['안2', '안3']);
@@ -1192,8 +1194,26 @@ test('엔진: 리셋한 달 1일부터의 기도 백업·현관안내는 그 주
   assert.deepStrictEqual(s.byIso['2026-10-07'].backups, ['C', 'D'], '다음 주는 그 뒤');
   assert.deepStrictEqual(s.byIso['2026-10-03'].ushers, ['u2', 'u4'], '10/3 기도 백업(A, B)은 현관안내로 세우지 않는다');
   assert.ok(s.byIso['2026-09-30'].ushers.length === 2, '9/30 현관안내는 9월 몫으로 따로 있다');
-  assert.deepStrictEqual(s.byIso['2026-10-07'].ushers, ['u5', 'A'], '다음 주는 그 뒤를 잇는다');
+  assert.deepStrictEqual(s.byIso['2026-10-07'].ushers, ['A', 'B'], '건너뛴 A, B 가 다음 주에 먼저');
   assert.strictEqual(s.backupDays.filter(d => d.split).map(d => d.iso).join(','), '2026-10-03');
+});
+
+test('기도 백업이 2주마다 같은 짝으로 돌아도 현관안내에서 한 사람만 계속 빠지지 않는다', () => {
+  const c = { anchor: '2026-09-02', dawnDows: [1, 2, 3, 4, 5, 6], satDows: [6], backupDows: [3, 6], restartYm: '2027-01' };
+  const rot = { sermon: ['가', '나', '다'], satSermon: ['토'],
+    backup: ['이민희', '백주은', '김혜성', '이광현'],
+    usher: ['이광현', '이민희', 'Janet 박', '김혜성', '백주은'] };
+  const top = { sermon: 0, satSermon: 0, backup: 0, holidaySermon: 0, usher: 0 };
+  const s = R.ceBuildSchedule(c, rot, [], '2027-12-31', { '2027-01': top });
+  const count = {};
+  s.usherWeeks.filter(w => w.iso >= '2027-01-01').forEach(w => {
+    w.ushers.forEach(n => { count[n] = (count[n] || 0) + 1; });
+    const busy = s.byIso[w.iso].backups;
+    assert.ok(!w.ushers.some(n => busy.indexOf(n) >= 0), w.iso + ' 기도 백업과 겹침');
+  });
+  const n = Object.keys(count).map(k => count[k]);
+  assert.strictEqual(n.length, 5, JSON.stringify(count));
+  assert.ok(Math.max.apply(null, n) - Math.min.apply(null, n) <= 1, JSON.stringify(count));
 });
 
 console.log('\n' + passed + ' passed');

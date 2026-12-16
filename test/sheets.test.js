@@ -2945,6 +2945,44 @@ test('리셋한 달 나뉜 날 기도 백업·현관안내를 손으로 고쳤�
   assert.deepStrictEqual(plain([sh._get(8, 9), sh._get(9, 9)].map(String)), ['안7', '안1']);
 });
 
+/* ---- 현관안내: 건너뛴 사람은 다음 주에 먼저 ---- */
+
+test('현관안내에서 건너뛴 사람은 다음 주에 먼저 서고, 두 달에 걸친 주는 두 표가 같다', () => {
+  const rots = { '설교': ['설1', '설2', '설3', '설4', '설5'], '토요설교': ['토설1'],
+    '기도 백업': ['이민희', '백주은', '김혜성', '이광현'], '휴일(설교)': [],
+    '현관안내': ['이광현', '이민희', 'Janet 박', '김혜성', '백주은'] };
+  const { ctx, ss } = prepared(rots);
+  ctx.ceSetRestartMonth(2027, 1);
+  ctx.ceGenerateMonth(2027, 1);
+  ctx.ceGenerateMonth(2027, 2);
+  ctx.ceGenerateMonth(2027, 3);
+  const blocks = ym => {
+    const sh = ss.getSheetByName(ym);
+    const out = [];
+    for (let b = 3; String(sh._get(b, 1)) === 'Date'; b += 4) {
+      out.push({ head: String(sh._get(b, 9)), first: String(sh._get(b, 2)),
+        ushers: [String(sh._get(b + 1, 9)), String(sh._get(b + 2, 9))] });
+    }
+    return out;
+  };
+  const jan = blocks('2027-01');
+  const feb = blocks('2027-02');
+  const mar = blocks('2027-03');
+  const lk = jan.map(b => b.ushers.indexOf('이광현') >= 0);
+  assert.ok(lk.filter(Boolean).length >= 2, '1월에 이광현이 두 번 이상: ' + JSON.stringify(jan));
+  assert.deepStrictEqual(plain(jan[jan.length - 1].ushers), plain(feb[0].ushers), '1월 표 마지막 주 = 2월 표 첫 주');
+  assert.deepStrictEqual(plain(feb[feb.length - 1].ushers), plain(mar[0].ushers), '2월 표 마지막 주 = 3월 표 첫 주');
+});
+
+test('현관안내 머리글은 글자로 적어 (2) 가 -2 로 바뀌지 않게 한다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceSetRestartMonth(2027, 1);                       // 2027-01-01 금요일 → 첫 주 머리글 (2)
+  ctx.ceGenerateMonth(2027, 1);
+  const sh = ss.getSheetByName('2027-01');
+  assert.strictEqual(String(sh._get(3, 9)), '(2)');
+  assert.strictEqual(sh.formats.get('3,9'), '@');
+});
+
 /* ---- 이름 체크 1분 뒤 저절로 풀기 ---- */
 
 function checkName(ctx, sh, nth) {

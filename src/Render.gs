@@ -219,6 +219,10 @@ function ceKeepPlan(year, month, cfg, rot, ex, starts, buildEnd, keepUntil, cell
   var ordered = ceServedFromCells(ym, cells, expected, true, cut);
   var wanted = ceServedFromCells(ym, ceCellsFromSchedule(ym, expected), expected, false, cut);
   var ptr = ceChoosePointers(rot, served, ordered, wanted, expected.ptrAt || {});
+  // 현관안내를 계산대로 이어 가면, 그때 '다음 주에 먼저' 설 사람도 계산대로 넘깁니다.
+  if (expected.ptrAt && expected.ptrAt.usherOwed && ptr.usher === expected.ptrAt.usher) {
+    ptr.usherOwed = expected.ptrAt.usherOwed.slice();
+  }
 
   return { cut: cut, fixed: fixed, resume: { iso: next, ptr: ptr } };
 }
@@ -588,6 +592,10 @@ function ceStartsFromSheets(year, month, cfg, rot, ex, memo) {
     }
 
     var starts = ceChoosePointers(rot, served, ordered, wanted, enginePtr);
+    // 현관안내를 계산대로 이어 가면, 그 달 초에 '다음 주에 먼저' 설 사람도 계산대로 넘깁니다.
+    if (engineNext.usher && engineNext.usher.owed && starts.usher === enginePtr.usher) {
+      starts.usherOwed = engineNext.usher.owed.slice();
+    }
     result = {};
     result[nextYm] = starts;
     break;
@@ -1089,8 +1097,9 @@ function ceWriteUsherBlock(sh, base, week, sched, cfg, borrowed, fromIso, before
     days.push(cell.day);
   }
 
+  // 글자로 적어 둡니다. '(2)' 처럼 날이 하나면 시트가 음수 -2 로 바꿔 버립니다.
   var label = '(' + days.join(',') + ')';
-  sh.getRange(base, CE_OUT.USHER_COL).setValue(label)
+  sh.getRange(base, CE_OUT.USHER_COL).setNumberFormat('@').setValue(label)
     .setBackground(CE_COLOR.HEAD_BG).setFontColor('#ffffff')
     .setFontWeight('bold').setHorizontalAlignment('center');
 

@@ -131,8 +131,15 @@ function makeRange(sheet, row, col, numRows, numCols) {
     }
     return r;
   };
+  /* 표시 형식은 '@'(글자) 인지 확인할 수 있게 기억해 둡니다. */
+  r.setNumberFormat = f => {
+    for (let i = 0; i < numRows; i++) {
+      for (let j = 0; j < numCols; j++) sheet.formats.set(`${row + i},${col + j}`, f);
+    }
+    return r;
+  };
   ['setFontColor', 'setFontWeight', 'setFontSize', 'setFontStyle',
-   'setHorizontalAlignment', 'setWrap', 'setNumberFormat', 'setBorder'].forEach(m => { r[m] = () => r; });
+   'setHorizontalAlignment', 'setWrap', 'setBorder'].forEach(m => { r[m] = () => r; });
   ['setFontWeights', 'setHorizontalAlignments', 'setWraps'].forEach(m => {
     r[m] = grid => {
       if (grid.length !== numRows || grid.some(line => line.length !== numCols)) {
@@ -150,6 +157,7 @@ function makeSheet(name) {
     cells: new Map(),
     notes: new Map(),
     backgrounds: new Map(),
+    formats: new Map(),
     validations: new Map(),
     checkboxes: new Set(),
     conditionalRules: [],
