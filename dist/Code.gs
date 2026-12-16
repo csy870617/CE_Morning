@@ -264,7 +264,7 @@ function ceSameDowLimitText() {
 
 /* 메모를 붙일 자리와 문구 */
 var CE_SAME_DOW_FIELDS = {
-  preacher: { note: 'dowNoteSermon', warn: 'dowWarnSermon', label: '설교', is: '가' }
+  preacher: { note: 'dowNoteSermon', warn: 'dowWarnSermon', skip: 'dowSkipSermon', label: '설교', is: '가' }
 };
 
 /**
@@ -315,7 +315,8 @@ function ceEnforceSameDowLimit(days, field, role, exceptions) {
       continue;
     }
 
-    var b = ceNextDaySwap(days, i, tally, field, role, exceptions) ||
+    var nx = ceNextDayCheck(days, i, tally, field, role, exceptions);
+    var b = nx.day ||
             ceFindSameDowSwap(days, i, 1, tally, field, role, exceptions) ||
             ceFindSameDowSwap(days, i, -1, tally, field, role, exceptions);
     if (b) {
@@ -335,12 +336,16 @@ function ceEnforceSameDowLimit(days, field, role, exceptions) {
       var day = CE_DOW_NAMES[a.dow] + '요일';
       var over = ceSameDowOver(a.dow);
       a[spec.note] = ceJoinNote(a[spec.note],
-        day + ' ' + spec.label + spec.is + ' ' + over + '라 ' + b.iso + ' 과 순서 바꿈');
+        tmp + ' 님 ' + day + ' ' + spec.label + spec.is + ' ' + over + '라 ' + b.iso + ' 과 순서 바꿈' +
+        (nx.day ? '' : ' (' + nx.why + ')'));
+      // 다음 날이 아닌 날과 바꾼 이유. 배정 직후 안내에도 함께 보여 줍니다.
+      if (!nx.day) a[spec.skip] = ceMonthDay(b.iso) + ' 과 바꿈 — ' + nx.why;
       b[spec.note] = ceJoinNote(b[spec.note],
         a.iso + ' 과 순서 바꿈 (' + day + ' ' + spec.label + ' ' + over + ')');
     } else {
       a[spec.warn] = CE_DOW_NAMES[a.dow] + '요일 ' + spec.label + spec.is +
-        ' 그 달에 ' + (ceSameDowMax(a.dow) + 1) + '번 이상입니다 (바꿀 상대를 찾지 못했습니다)';
+        ' 그 달에 ' + (ceSameDowMax(a.dow) + 1) + '번 이상입니다 (바꿀 상대를 찾지 못했습니다' +
+        (nx.why ? ' — ' + nx.why : '') + ')';
     }
     bump(used, a.iso, a.dow, a[field], 1);
   }
@@ -352,31 +357,62 @@ function ceJoinNote(old, add) {
   return old ? old + ' / ' + add : add;
 }
 
+/** '2026-12-07' -> '12/7' */
+function ceMonthDay(iso) {
+  return Number(iso.slice(5, 7)) + '/' + Number(iso.slice(8, 10));
+}
+
 /**
- * 바로 다음 평일(같은 달, 다른 요일)과 바꿀 수 있으면 그 날을 돌려줍니다.
- * 데려오는 사람이 이 요일에서 겹치지 않고, 두 사람 모두 휴가가 아니면 됩니다.
- * 옮겨 가는 사람이 다음 날 요일에서 겹치는지는 여기서 따지지 않습니다 —
+ * 바로 다음 평일(같은 달, 다른 요일)과 바꿀 수 있는지 봅니다.
+ * 데려오는 사람이 이 요일 한도를 넘지 않고, 두 사람 모두 휴가가 아니면 됩니다.
+ * 옮겨 가는 사람이 다음 날 요일에서 넘치는지는 여기서 따지지 않습니다 —
  * 다음 날 차례가 되면 같은 규칙으로 또 다음 날과 바꿔 풉니다.
+ *
+ * 반환: { day: 바꿀 날 또는 null, why: 못 바꾸는 이유(사람이 읽는 말) }
  */
-function ceNextDaySwap(days, from, tally, field, role, exceptions) {
+function ceNextDayCheck(days, from, tally, field, role, exceptions) {
   var a = days[from];
   var month = a.iso.slice(0, 7);
+  var dayName = CE_DOW_NAMES[a.dow] + '요일';
   function count(iso, dow, name) {
     var m = iso.slice(0, 7);
     return (tally[m] && tally[m][dow] && tally[m][dow][name]) || 0;
   }
+  /* name 이 이 달 a 요일에 이미 선 날들 */
+  function servedOn(name) {
+    var out = [];
+    for (var k = 0; k < days.length; k++) {
+      var d = days[k];
+      if (k === from || d.iso.slice(0, 7) !== month || d.swapGroup !== 'week') continue;
+      if (d.dow === a.dow && d[field] === name) out.push(ceMonthDay(d.iso));
+    }
+    return out;
+  }
   for (var j = from + 1; j < days.length; j++) {
     var b = days[j];
-    if (b.iso.slice(0, 7) !== month) return null;
+    if (b.iso.slice(0, 7) !== month) break;
     if (b.swapGroup !== 'week' || !b[field]) continue;   // 토요일·휴일은 건너 다음 평일
-    if (b.dow === a.dow) return null;
-    if (b[field] === a[field]) return null;
-    if (count(a.iso, a.dow, b[field]) + 1 > ceSameDowMax(a.dow)) return null;
-    if (!ceIsAvailable(b[field], a.iso, role, exceptions)) return null;
-    if (!ceIsAvailable(a[field], b.iso, role, exceptions)) return null;
-    return b;
+    var tag = '다음 날(' + ceMonthDay(b.iso) + ') ';
+    if (b.dow === a.dow) return { day: null, why: tag + '도 ' + dayName + '이라' };
+    if (b[field] === a[field]) return { day: null, why: tag + '도 같은 ' + a[field] + ' 이라' };
+    if (count(a.iso, a.dow, b[field]) + 1 > ceSameDowMax(a.dow)) {
+      return { day: null, why: tag + b[field] + ' 님은 이미 ' + servedOn(b[field]).join(', ') + ' ' +
+        dayName + '에 서서 ' + dayName + '로 옮기면 ' + ceSameDowOver(a.dow) + '가 됨' };
+    }
+    if (!ceIsAvailable(b[field], a.iso, role, exceptions)) {
+      return { day: null, why: tag + b[field] + ' 님이 ' + ceMonthDay(a.iso) + ' 에 빠지는 날이라' };
+    }
+    if (!ceIsAvailable(a[field], b.iso, role, exceptions)) {
+      return { day: null, why: a[field] + ' 님이 다음 날(' + ceMonthDay(b.iso) + ') 에 빠지는 날이라' };
+    }
+    return { day: b, why: '' };
   }
-  return null;
+  return { day: null, why: '그 달 마지막 평일이라 다음 날이 없어' };
+}
+
+/** 다음 날과 바꿀 수 있으면 그 날, 아니면 null */
+function ceNextDaySwap(days, from, tally, field, role, exceptions) {
+  return ceNextDayCheck(days, from, tally, field, role, exceptions).day;
 }
 
 /**
@@ -757,7 +793,7 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr) {
         offSermon: false, offBackup: false, offUsher: false,
         blankSermon: false, blankBackup: false,
         gapSermon: false, gapBackup: false, gapUsher: false,
-        dowNoteSermon: '', dowWarnSermon: ''
+        dowNoteSermon: '', dowWarnSermon: '', dowSkipSermon: ''
       };
     }
     return byIso[iso];
@@ -773,6 +809,7 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr) {
     cell.gapSermon = !!day.gapSermon;
     cell.dowNoteSermon = day.dowNoteSermon || '';
     cell.dowWarnSermon = day.dowWarnSermon || '';
+    cell.dowSkipSermon = day.dowSkipSermon || '';
   }
   for (i = 0; i < backupDays.length; i++) {
     var bd = backupDays[i];
@@ -869,6 +906,7 @@ if (typeof module !== 'undefined') {
     ceSameDowOver: ceSameDowOver,
     ceSameDowLimitText: ceSameDowLimitText,
     ceNextDaySwap: ceNextDaySwap,
+    ceNextDayCheck: ceNextDayCheck,
     ceWeekStart: ceWeekStart,
     ceDayGap: ceDayGap,
     CE_USHER_PER_WEEK: CE_USHER_PER_WEEK,
@@ -1741,18 +1779,27 @@ function ceShortDay(iso) {
  */
 function ceSwapSummaryNotes(sched, grid) {
   var moved = [];
+  var skipped = [];
   for (var i = 0; i < sched.dawnDays.length; i++) {
     var d = sched.dawnDays[i];
     if (d.iso < grid.startIso || d.iso > grid.endIso) continue;
     // 맞바꾼 두 날 모두 메모가 붙으므로, 옮긴 쪽만 셉니다.
     if (d.dowNoteSermon && d.dowNoteSermon.indexOf('번째라') > 0) {
       moved.push(ceShortDay(d.iso) + '(' + CE_DOW_NAMES[d.dow] + ')');
+      // 다음 날이 아닌 날과 바꾼 경우는 그 이유도 한 줄씩 보여 줍니다.
+      if (d.dowSkipSermon) {
+        skipped.push('  · ' + ceShortDay(d.iso) + '(' + CE_DOW_NAMES[d.dow] + ') → ' + d.dowSkipSermon);
+      }
     }
   }
 
   var notes = [];
   if (moved.length) {
     notes.push('같은 요일 횟수(' + ceSameDowLimitText() + ')를 넘어 순서를 바꾼 날: ' + moved.join(', '));
+  }
+  if (skipped.length) {
+    notes.push('다음 날이 아닌 날과 바꾼 이유:');
+    for (var k = 0; k < skipped.length; k++) notes.push(skipped[k]);
   }
   if (notes.length) {
     notes.push('바뀐 칸에 메모가 붙어 있습니다. 칸 오른쪽 위 검은 삼각형에 마우스를 올리면 보입니다.');

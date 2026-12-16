@@ -731,7 +731,8 @@ test('월요일 두 번째는 다음 날과 바꾼다', () => {
   ];
   fix(days);
   assert.deepStrictEqual(days.map(d => d.preacher), ['가', '나', '다', '가']);
-  assert.ok(days[2].dowNoteSermon.indexOf('월요일 설교가 두 번째라 2026-09-15') === 0, days[2].dowNoteSermon);
+  assert.strictEqual(days[2].dowNoteSermon, '가 님 월요일 설교가 두 번째라 2026-09-15 과 순서 바꿈');
+  assert.strictEqual(days[2].dowSkipSermon, undefined, '다음 날과 바꿨으면 이유를 따로 달지 않는다');
   assert.ok(days[3].dowNoteSermon.indexOf('2026-09-14') === 0, days[3].dowNoteSermon);
 });
 
@@ -743,7 +744,7 @@ test('다른 요일은 세 번째에 다음 날과 바꾼다', () => {
   ];
   fix(days);
   assert.deepStrictEqual(days.map(d => d.preacher), ['가', '가', '나', '가']);
-  assert.ok(days[2].dowNoteSermon.indexOf('화요일 설교가 세 번째라') === 0, days[2].dowNoteSermon);
+  assert.ok(days[2].dowNoteSermon.indexOf('가 님 화요일 설교가 세 번째라') === 0, days[2].dowNoteSermon);
 });
 
 test('금요일이면 토요일을 건너 다음 월요일과 바꾼다', () => {
@@ -799,6 +800,51 @@ test('데려오는 사람이 이 요일에서 넘치면 다음 날은 못 쓰고
   ];
   fix(days);
   assert.deepStrictEqual(days.map(d => d.preacher), ['나', '가', '다', '나', '가']);
+  // 다음 날(9/22)을 건너뛴 이유가 메모와 안내용 칸에 남는다
+  const why = '다음 날(9/22) 나 님은 이미 9/7 월요일에 서서 월요일로 옮기면 두 번째가 됨';
+  assert.ok(days[2].dowNoteSermon.indexOf('(' + why + ')') > 0, days[2].dowNoteSermon);
+  assert.strictEqual(days[2].dowSkipSermon, '9/23 과 바꿈 — ' + why);
+});
+
+test('다음 날을 못 쓴 이유: 휴가', () => {
+  const days = [
+    wd('2026-09-07', 1, '가'), wd('2026-09-14', 1, '가'),
+    wd('2026-09-15', 2, '나'), wd('2026-09-16', 3, '다')
+  ];
+  fix(days, [{ name: '나', start: '2026-09-14', end: '2026-09-14', role: R.CE_ROLE.ALL }]);
+  assert.strictEqual(days[1].dowSkipSermon, '9/16 과 바꿈 — 다음 날(9/15) 나 님이 9/14 에 빠지는 날이라');
+  const days2 = [
+    wd('2026-09-07', 1, '가'), wd('2026-09-14', 1, '가'),
+    wd('2026-09-15', 2, '나'), wd('2026-09-16', 3, '다')
+  ];
+  fix(days2, [{ name: '가', start: '2026-09-15', end: '2026-09-15', role: R.CE_ROLE.ALL }]);
+  assert.strictEqual(days2[1].dowSkipSermon, '9/16 과 바꿈 — 가 님이 다음 날(9/15) 에 빠지는 날이라');
+});
+
+test('다음 날을 못 쓴 이유: 그 달 마지막 평일', () => {
+  const days = [wd('2026-09-02', 3, '나'), wd('2026-09-21', 1, '가'), wd('2026-09-28', 1, '가')];
+  fix(days);
+  assert.strictEqual(days[2].dowSkipSermon, '9/2 과 바꿈 — 그 달 마지막 평일이라 다음 날이 없어');
+});
+
+test('다음 날을 못 쓴 이유: 화~금은 두 번 선 날을 모두 적는다', () => {
+  const days = [
+    wd('2026-09-01', 2, '나'), wd('2026-09-02', 3, '다'),
+    wd('2026-09-08', 2, '나'),          // '나' 는 화요일 두 번
+    wd('2026-09-15', 2, '가'), wd('2026-09-22', 2, '가'),
+    wd('2026-09-29', 2, '가'),          // '가' 화요일 세 번째
+    wd('2026-09-30', 3, '나')           // '나' 를 화요일로 데려오면 세 번째 → 못 쓴다
+  ];
+  fix(days);
+  assert.strictEqual(days[5].preacher, '다', '앞쪽 9/2 와 바꾼다');
+  assert.strictEqual(days[5].dowSkipSermon,
+    '9/2 과 바꿈 — 다음 날(9/30) 나 님은 이미 9/1, 9/8 화요일에 서서 화요일로 옮기면 세 번째가 됨');
+});
+
+test('바꿀 상대를 못 찾으면 경고에도 다음 날을 못 쓴 이유를 적는다', () => {
+  const days = [wd('2026-09-21', 1, '가'), wd('2026-09-28', 1, '가'), wd('2026-10-01', 4, '나')];
+  fix(days);
+  assert.ok(days[1].dowWarnSermon.indexOf('그 달 마지막 평일이라') > 0, days[1].dowWarnSermon);
 });
 
 test('그날 휴가인 사람은 데려오지 않는다', () => {

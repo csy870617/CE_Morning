@@ -1502,6 +1502,22 @@ test('못 풀면 진한 빨강과 함께 이유를 알려 준다', () => {
   assert.ok(painted > 0, '못 푼 칸을 진한 빨강으로 표시해야 한다');
 });
 
+test('다음 날이 아닌 날과 바꾸면 그 이유를 메모와 안내창에 보여 준다', () => {
+  // 12월 명단 그대로. 12/21(월)이 월요일 두 번째인데, 다음 날(12/22) 사람은 이미 12/7 월요일에 섰다
+  const { ctx, ss } = preparedReal();
+  setList(ss, '설교', ['김혜성', '이광현', '백주은', '이민희', '최세영', '김혜성', '박소영', '이광현', '백주은', '이민희', '최세영']);
+  const out = ctx.ceGenerateMonth(2026, 12);
+  const summary = plain(out.notes).join('\n');
+  assert.ok(summary.indexOf('다음 날이 아닌 날과 바꾼 이유:') >= 0, summary);
+  const line = summary.split('\n').filter(l => l.indexOf('12/21(월) →') >= 0)[0] || '';
+  assert.ok(/12\/2\d 과 바꿈 — 다음 날\(12\/22\) .+ 님은 이미 .+ 월요일에 서서 월요일로 옮기면 두 번째가 됨/.test(line),
+    summary);
+  // 그 칸 메모에도 같은 이유가 붙는다
+  const sh = ss.getSheetByName('2026-12');
+  const notes = [...sh.notes.values()].map(String);
+  assert.ok(notes.some(n => n.indexOf('다음 날(12/22)') >= 0), notes.join(' | '));
+});
+
 test('토요일 설교가 되풀이되어도 경고하지 않는다', () => {
   // 토요설교가 한 명이면 그 달 토요일마다 같은 사람입니다. 바꿀 방법이 없으니 알리지 않습니다.
   const { ctx } = prepared(fullRotations());

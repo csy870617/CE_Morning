@@ -179,18 +179,27 @@ function ceShortDay(iso) {
  */
 function ceSwapSummaryNotes(sched, grid) {
   var moved = [];
+  var skipped = [];
   for (var i = 0; i < sched.dawnDays.length; i++) {
     var d = sched.dawnDays[i];
     if (d.iso < grid.startIso || d.iso > grid.endIso) continue;
     // 맞바꾼 두 날 모두 메모가 붙으므로, 옮긴 쪽만 셉니다.
     if (d.dowNoteSermon && d.dowNoteSermon.indexOf('번째라') > 0) {
       moved.push(ceShortDay(d.iso) + '(' + CE_DOW_NAMES[d.dow] + ')');
+      // 다음 날이 아닌 날과 바꾼 경우는 그 이유도 한 줄씩 보여 줍니다.
+      if (d.dowSkipSermon) {
+        skipped.push('  · ' + ceShortDay(d.iso) + '(' + CE_DOW_NAMES[d.dow] + ') → ' + d.dowSkipSermon);
+      }
     }
   }
 
   var notes = [];
   if (moved.length) {
     notes.push('같은 요일 횟수(' + ceSameDowLimitText() + ')를 넘어 순서를 바꾼 날: ' + moved.join(', '));
+  }
+  if (skipped.length) {
+    notes.push('다음 날이 아닌 날과 바꾼 이유:');
+    for (var k = 0; k < skipped.length; k++) notes.push(skipped[k]);
   }
   if (notes.length) {
     notes.push('바뀐 칸에 메모가 붙어 있습니다. 칸 오른쪽 위 검은 삼각형에 마우스를 올리면 보입니다.');
