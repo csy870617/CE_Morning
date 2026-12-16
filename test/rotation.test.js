@@ -674,7 +674,7 @@ test('격자보다 한 달 더 계산할 구간을 함께 알려 준다', () => 
   assert.strictEqual(R.ceMonthGrid(2028, 1).buildEndIso, '2028-02-29');    // 윤년
 });
 
-/* ---------- 같은 요일 설교는 한 달에 두 번까지 ---------- */
+/* ---------- 같은 요일 설교는 한 달에 한 번 ---------- */
 
 const DOW_CFG = {
   anchor: '2026-08-31', dawnDows: [1, 2, 3, 4, 5, 6],
@@ -685,130 +685,110 @@ const DOW_CFG = {
 function wd(iso, dow, preacher) {
   return { iso: iso, dow: dow, preacher: preacher, swapGroup: 'week' };
 }
+const fix = (days, ex) => R.ceEnforceSameDowLimit(days, 'preacher', R.CE_ROLE.SERMON, ex || []);
 
-test('두 번까지는 그대로 둔다', () => {
+test('같은 요일은 한 달에 한 번까지', () => {
+  assert.strictEqual(R.CE_SAME_DOW_MAX, 1);
+});
+
+test('요일마다 한 번씩이면 그대로 둔다', () => {
   const days = [
     wd('2026-09-07', 1, '가'), wd('2026-09-08', 2, '나'),
-    wd('2026-09-14', 1, '가'), wd('2026-09-15', 2, '다')
+    wd('2026-09-14', 1, '다'), wd('2026-09-15', 2, '가')
   ];
-  R.ceEnforceSameDowLimit(days, 'preacher', R.CE_ROLE.SERMON, []);
-  assert.deepStrictEqual(days.map(d => d.preacher), ['가', '나', '가', '다']);
+  fix(days);
+  assert.deepStrictEqual(days.map(d => d.preacher), ['가', '나', '다', '가']);
   days.forEach(d => assert.strictEqual(d.dowNoteSermon, undefined));
 });
 
-test('같은 요일 세 번째는 다른 요일과 순서를 바꾼다', () => {
+test('같은 요일 두 번째는 다음 날과 바꾼다', () => {
   const days = [
-    wd('2026-09-07', 1, '가'), wd('2026-09-14', 1, '가'),
-    wd('2026-09-21', 1, '가'),          // 월요일 세 번째
-    wd('2026-09-22', 2, '나')
+    wd('2026-09-07', 1, '가'), wd('2026-09-08', 2, '나'),
+    wd('2026-09-14', 1, '가'),          // 월요일 두 번째
+    wd('2026-09-15', 2, '다')           // 다음 날
   ];
-  R.ceEnforceSameDowLimit(days, 'preacher', R.CE_ROLE.SERMON, []);
-  assert.strictEqual(days[2].preacher, '나', '세 번째 월요일이 다른 사람으로 바뀐다');
-  assert.strictEqual(days[3].preacher, '가');
-  assert.ok(days[2].dowNoteSermon.indexOf('월요일 설교가 세 번째라') === 0, days[2].dowNoteSermon);
-  assert.ok(days[3].dowNoteSermon.indexOf('2026-09-21') === 0, days[3].dowNoteSermon);
+  fix(days);
+  assert.deepStrictEqual(days.map(d => d.preacher), ['가', '나', '다', '가']);
+  assert.ok(days[2].dowNoteSermon.indexOf('월요일 설교가 두 번째라 2026-09-15') === 0, days[2].dowNoteSermon);
+  assert.ok(days[3].dowNoteSermon.indexOf('2026-09-14') === 0, days[3].dowNoteSermon);
   assert.strictEqual(days[2].dowWarnSermon, undefined);
 });
 
-test('같은 요일끼리는 바꾸지 않는다', () => {
+test('금요일이면 토요일을 건너 다음 월요일과 바꾼다', () => {
   const days = [
-    wd('2026-09-07', 1, '가'), wd('2026-09-14', 1, '가'),
-    wd('2026-09-21', 1, '가'), wd('2026-09-28', 1, '나')
+    wd('2026-09-04', 5, '가'), wd('2026-09-07', 1, '나'),
+    wd('2026-09-11', 5, '가'),          // 금요일 두 번째
+    { iso: '2026-09-12', dow: 6, preacher: '토', swapGroup: 'sat' },
+    wd('2026-09-14', 1, '다')
   ];
-  R.ceEnforceSameDowLimit(days, 'preacher', R.CE_ROLE.SERMON, []);
-  assert.strictEqual(days[2].preacher, '가', '월요일끼리 바꿔도 뜻이 없다');
-  assert.ok(days[2].dowWarnSermon);
-});
-
-test('바꾸면 그 요일이 세 번이 되는 상대는 넘어간다', () => {
-  // 화요일: 가·가·가·나·나 → '가' 의 세 번째 화요일(9/15)을 옮겨야 한다.
-  // 9/16 의 '나' 는 이미 화요일 두 번이라, 화요일로 데려오면 세 번이 된다.
-  const days = [
-    wd('2026-09-01', 2, '가'), wd('2026-09-08', 2, '가'),
-    wd('2026-09-15', 2, '가'),          // 화요일 세 번째
-    wd('2026-09-16', 3, '나'),          // 데려오면 '나' 가 화요일 세 번 → 넘어간다
-    wd('2026-09-17', 4, '다'),
-    wd('2026-09-22', 2, '나'), wd('2026-09-29', 2, '나')
-  ];
-  R.ceEnforceSameDowLimit(days, 'preacher', R.CE_ROLE.SERMON, []);
-  assert.strictEqual(days[2].preacher, '다', '목요일 사람을 데려온다');
+  fix(days);
+  assert.strictEqual(days[2].preacher, '다');
+  assert.strictEqual(days[3].preacher, '토', '토요일은 따로 돈다');
   assert.strictEqual(days[4].preacher, '가');
-  assert.strictEqual(days[3].preacher, '나', '화요일 두 번인 사람은 건드리지 않는다');
 });
 
-test('옮기는 쪽에도 이득이면 그대로 맞바꾼다', () => {
-  // 월요일 '가' 세 번, 화요일 '나' 세 번 — 둘을 맞바꾸면 양쪽 다 두 번이 된다
-  const days = [
-    wd('2026-09-07', 1, '가'), wd('2026-09-08', 2, '나'),
-    wd('2026-09-14', 1, '가'), wd('2026-09-15', 2, '나'),
-    wd('2026-09-21', 1, '가'), wd('2026-09-22', 2, '나')
-  ];
-  R.ceEnforceSameDowLimit(days, 'preacher', R.CE_ROLE.SERMON, []);
-  assert.strictEqual(days[4].preacher, '나');
-  assert.strictEqual(days[5].preacher, '가');
-  const count = {};
-  days.forEach(d => {
-    const k = d.dow + '/' + d.preacher;
-    count[k] = (count[k] || 0) + 1;
-    assert.ok(count[k] <= 2, k + ' 가 ' + count[k] + '번');
-  });
+test('같은 요일끼리는 바꾸지 않는다', () => {
+  const days = [wd('2026-09-07', 1, '가'), wd('2026-09-14', 1, '가'), wd('2026-09-21', 1, '나')];
+  fix(days);
+  assert.strictEqual(days[1].preacher, '가', '월요일끼리 바꿔도 뜻이 없다');
+  assert.ok(days[1].dowWarnSermon.indexOf('2번 이상') > 0, days[1].dowWarnSermon);
 });
 
-test('옮겨 간 쪽이 그 요일 두 번을 넘겨도 안 된다', () => {
+test('다음 날로 옮기면 그 요일이 두 번이 되면 그다음 날을 본다', () => {
   const days = [
-    wd('2026-09-02', 3, '가'), wd('2026-09-09', 3, '가'),   // '가' 는 이미 수요일 두 번
-    wd('2026-09-07', 1, '나'), wd('2026-09-14', 1, '나'),
-    wd('2026-09-21', 1, '나'),                               // 월요일 세 번째
-    wd('2026-09-23', 3, '다')                                // 바꾸면 '나' 가 수요일로 - 괜찮다
+    wd('2026-09-01', 2, '가'),          // '가' 는 이미 화요일에 한 번
+    wd('2026-09-07', 1, '가'),
+    wd('2026-09-14', 1, '가'),          // 월요일 두 번째
+    wd('2026-09-15', 2, '나'),          // 여기로 가면 '가' 가 화요일 두 번 → 넘어간다
+    wd('2026-09-16', 3, '다')
   ];
-  days.sort((a, b) => (a.iso < b.iso ? -1 : 1));
-  R.ceEnforceSameDowLimit(days, 'preacher', R.CE_ROLE.SERMON, []);
-  const at = iso => days.filter(d => d.iso === iso)[0].preacher;
-  assert.strictEqual(at('2026-09-21'), '다');
-  assert.strictEqual(at('2026-09-23'), '나');
-  assert.strictEqual(at('2026-09-02'), '가', '수요일 두 번인 사람은 그대로');
+  fix(days);
+  assert.deepStrictEqual(days.map(d => d.preacher), ['가', '가', '다', '나', '가']);
+});
+
+test('데려오는 사람이 그 요일에 이미 있으면 넘어간다', () => {
+  const days = [
+    wd('2026-09-07', 1, '가'),
+    wd('2026-09-14', 1, '가'),          // 월요일 두 번째
+    wd('2026-09-15', 2, '나'),          // '나' 는 9/21 월요일이 있다 → 넘어간다
+    wd('2026-09-16', 3, '다'),
+    wd('2026-09-21', 1, '나')
+  ];
+  fix(days);
+  assert.deepStrictEqual(days.map(d => d.preacher), ['가', '다', '나', '가', '나']);
 });
 
 test('그날 휴가인 사람은 데려오지 않는다', () => {
   const days = [
     wd('2026-09-07', 1, '가'), wd('2026-09-14', 1, '가'),
-    wd('2026-09-21', 1, '가'), wd('2026-09-22', 2, '나'), wd('2026-09-23', 3, '다')
+    wd('2026-09-15', 2, '나'), wd('2026-09-16', 3, '다')
   ];
-  const ex = [{ name: '나', start: '2026-09-21', end: '2026-09-21', role: R.CE_ROLE.ALL }];
-  R.ceEnforceSameDowLimit(days, 'preacher', R.CE_ROLE.SERMON, ex);
-  assert.strictEqual(days[2].preacher, '다');
-  assert.strictEqual(days[3].preacher, '나');
+  fix(days, [{ name: '나', start: '2026-09-14', end: '2026-09-14', role: R.CE_ROLE.ALL }]);
+  assert.deepStrictEqual(days.map(d => d.preacher), ['가', '다', '나', '가']);
 });
 
 test('뒤가 막히면 앞쪽에서도 찾는다', () => {
   const days = [
-    wd('2026-09-02', 3, '나'),          // 앞쪽 수요일
-    wd('2026-09-07', 1, '가'), wd('2026-09-14', 1, '가'),
-    wd('2026-09-28', 1, '가')           // 월요일 세 번째인데 뒤에 평일이 없다
+    wd('2026-09-02', 3, '나'),
+    wd('2026-09-21', 1, '가'),
+    wd('2026-09-28', 1, '가')           // 월요일 두 번째인데 뒤에 평일이 없다
   ];
-  R.ceEnforceSameDowLimit(days, 'preacher', R.CE_ROLE.SERMON, []);
-  assert.strictEqual(days[3].preacher, '나');
-  assert.strictEqual(days[0].preacher, '가');
+  fix(days);
+  assert.deepStrictEqual(days.map(d => d.preacher), ['가', '가', '나']);
 });
 
 test('달을 넘기면서까지 찾지는 않는다', () => {
-  const days = [
-    wd('2026-09-07', 1, '가'), wd('2026-09-14', 1, '가'), wd('2026-09-28', 1, '가'),
-    wd('2026-10-01', 4, '나')
-  ];
-  R.ceEnforceSameDowLimit(days, 'preacher', R.CE_ROLE.SERMON, []);
-  assert.strictEqual(days[2].preacher, '가');
-  assert.strictEqual(days[3].preacher, '나', '다음 달은 건드리지 않는다');
-  assert.ok(days[2].dowWarnSermon);
+  const days = [wd('2026-09-21', 1, '가'), wd('2026-09-28', 1, '가'), wd('2026-10-01', 4, '나')];
+  fix(days);
+  assert.strictEqual(days[1].preacher, '가');
+  assert.strictEqual(days[2].preacher, '나', '다음 달은 건드리지 않는다');
+  assert.ok(days[1].dowWarnSermon);
 });
 
 test('달이 바뀌면 횟수를 다시 센다', () => {
-  const days = [
-    wd('2026-09-07', 1, '가'), wd('2026-09-14', 1, '가'),
-    wd('2026-10-05', 1, '가'), wd('2026-10-12', 1, '가')
-  ];
-  R.ceEnforceSameDowLimit(days, 'preacher', R.CE_ROLE.SERMON, []);
-  assert.deepStrictEqual(days.map(d => d.preacher), ['가', '가', '가', '가']);
+  const days = [wd('2026-09-28', 1, '가'), wd('2026-10-05', 1, '가')];
+  fix(days);
+  assert.deepStrictEqual(days.map(d => d.preacher), ['가', '가']);
   days.forEach(d => assert.strictEqual(d.dowNoteSermon, undefined));
 });
 
@@ -817,33 +797,45 @@ test('토요일과 휴일은 이 규칙에서 뺀다', () => {
     ...['2026-09-05', '2026-09-12', '2026-09-19', '2026-09-26'].map(iso =>
       ({ iso: iso, dow: 6, preacher: '강', swapGroup: 'sat' })),
     { iso: '2026-09-07', dow: 1, preacher: '휴설', swapGroup: 'holiday' },
-    { iso: '2026-09-14', dow: 1, preacher: '휴설', swapGroup: 'holiday' },
-    { iso: '2026-09-21', dow: 1, preacher: '휴설', swapGroup: 'holiday' }
+    { iso: '2026-09-14', dow: 1, preacher: '휴설', swapGroup: 'holiday' }
   ];
-  R.ceEnforceSameDowLimit(days, 'preacher', R.CE_ROLE.SERMON, []);
+  fix(days);
   days.forEach(d => {
     assert.strictEqual(d.dowNoteSermon, undefined, d.iso + ' 를 건드렸다');
     assert.strictEqual(d.dowWarnSermon, undefined, d.iso + ' 에 경고를 남겼다');
   });
 });
 
-test('배정 전체에서 같은 요일 설교가 두 번을 넘지 않는다', () => {
-  // 평일이 주 5칸이라 명단이 5명이면 매주 같은 요일에 같은 사람이 섭니다
-  const rot = {
-    sermon: ['설1', '설2', '설3', '설4', '설5'],
-    satSermon: ['토설']
-  };
-  const g = R.ceMonthGrid(2026, 9);
-  const s = R.ceBuildSchedule(DOW_CFG, rot, [], g.buildEndIso);
-  const count = {};
-  s.dawnDays.filter(d => d.iso.slice(0, 7) === '2026-09' && d.swapGroup === 'week')
-    .forEach(d => {
-      const k = d.dow + '/' + d.preacher;
-      count[k] = (count[k] || 0) + 1;
-      assert.ok(count[k] <= R.CE_SAME_DOW_MAX,
-        R.CE_DOW_NAMES[d.dow] + '요일 ' + d.preacher + ' 가 ' + count[k] + '번');
+test('배정 전체에서 같은 사람이 그 달 같은 요일에 두 번 서지 않는다', () => {
+  // 평일이 주 5칸이라 명단이 5명이면 그냥 두면 매주 같은 요일에 같은 사람이 섭니다
+  [['설1', '설2', '설3', '설4', '설5'],
+   ['김혜성', '이광현', '백주은', '이민희', '최세영', '김혜성', '박소영', '이광현', '백주은', '이민희', '최세영']]
+    .forEach(sermon => {
+      for (let m = 9; m <= 12; m++) {
+        const g = R.ceMonthGrid(2026, m);
+        const s = R.ceBuildSchedule(DOW_CFG, { sermon: sermon, satSermon: ['토설'] }, [], g.buildEndIso);
+        const ym = '2026-' + String(m).padStart(2, '0');
+        const count = {};
+        s.dawnDays.filter(d => d.iso.slice(0, 7) === ym && d.swapGroup === 'week').forEach(d => {
+          assert.strictEqual(d.dowWarnSermon, undefined, d.iso + ' ' + d.dowWarnSermon);
+          const k = d.dow + '/' + d.preacher;
+          count[k] = (count[k] || 0) + 1;
+          assert.ok(count[k] <= 1, ym + ' ' + R.CE_DOW_NAMES[d.dow] + '요일 ' + d.preacher + ' 가 ' + count[k] + '번');
+        });
+      }
     });
-  assert.ok(s.dawnDays.some(d => d.dowNoteSermon), '바꾼 자리가 있어야 한다');
+});
+
+test('같은 요일 규칙으로 바꿔도 그 달에 서는 횟수는 그대로다', () => {
+  const sermon = ['가', '나', '다', '라', '마'];
+  const g = R.ceMonthGrid(2026, 9);
+  const s = R.ceBuildSchedule(DOW_CFG, { sermon: sermon, satSermon: ['토설'] }, [], g.buildEndIso);
+  const week = s.dawnDays.filter(d => d.iso.slice(0, 7) === '2026-09' && d.swapGroup === 'week');
+  assert.ok(week.some(d => d.dowNoteSermon), '바꾼 자리가 있어야 한다');
+  const n = {};
+  week.forEach(d => { n[d.preacher] = (n[d.preacher] || 0) + 1; });
+  const counts = Object.values(n);
+  assert.ok(Math.max(...counts) - Math.min(...counts) <= 1, JSON.stringify(n));
 });
 
 /* ---------- 달마다 순번을 이어받기 ---------- */
@@ -989,8 +981,14 @@ test('(하프) 인 사람은 배정에서도 두 바퀴에 한 번만 선다', (
   const rot = { sermon: R.ceExpandHalf(['가', '나(하프)', '다']) };
   const s = R.ceBuildSchedule(cfg, rot, [], '2026-09-11');
   // 8/31 ~ 9/11 평일 10일: 가 나 다 | 가 다 | 가 나 다 | 가 다
-  assert.deepStrictEqual(s.dawnDays.map(d => d.preacher),
-    ['가', '나', '다', '가', '다', '가', '나', '다', '가', '다']);
+  // (같은 요일 규칙으로 자리는 바뀔 수 있지만, 그 달 안에서 맞바꾸므로 횟수는 그대로입니다)
+  const n = {};
+  s.dawnDays.forEach(d => { n[d.preacher] = (n[d.preacher] || 0) + 1; });
+  assert.deepStrictEqual(n, { 가: 4, 나: 2, 다: 4 });
+  // 같은 요일 규칙을 걸지 않은 순서 그대로는 이렇게 돈다
+  const order = [];
+  for (let i = 0; i < 10; i++) order.push(rot.sermon[i % rot.sermon.length]);
+  assert.deepStrictEqual(order, ['가', '나', '다', '가', '다', '가', '나', '다', '가', '다']);
 });
 
 test('(하프) 인 사람이 그날 빠지면 다음 사람이 서고, 그 바퀴 자리는 넘어간다', () => {

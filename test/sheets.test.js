@@ -475,8 +475,18 @@ test("이름 옆 '(하프)' 는 두 바퀴에 한 번만 선다", () => {
 
   const sh = ss.getSheetByName('2026-09');
   // 8/31(월)부터 평일: 가 나 다 가 다 / 가 나 다 가 다 ...
-  assert.deepStrictEqual(plain(readRow(sh, 3, 1).slice(0, 5)), ['가', '나', '다', '가', '다']);
-  assert.deepStrictEqual(plain(readRow(sh, 7, 1).slice(0, 5)), ['가', '나', '다', '가', '다']);
+  // 같은 요일 규칙으로 9월 안에서 자리는 바뀌어도, 9월에 서는 횟수는 이 순서 그대로입니다.
+  const cycle = ['가', '나', '다', '가', '다'];
+  const want = {}, got = {};
+  for (let i = 1; i <= 22; i++) want[cycle[i % 5]] = (want[cycle[i % 5]] || 0) + 1;   // 9월 평일 22일
+  [3, 7, 11, 15, 19].forEach(base => readRow(sh, base, 1).slice(0, 5).forEach((n, c) => {
+    const day = Number(readRow(sh, base, 0)[c]);
+    const other = (base === 3 && day > 7) || (base === 19 && day < 7);              // 8/31, 10/1·10/2 는 빼고
+    if (!other) got[n] = (got[n] || 0) + 1;
+  }));
+  assert.strictEqual(String(readRow(sh, 3, 1)[0]), '가', '8/31');
+  assert.deepStrictEqual(got, want);
+  assert.ok(got['나'] < got['가'] && got['나'] < got['다'], '(하프) 는 덜 선다: ' + JSON.stringify(got));
   // 표와 이름 칸 어디에도 '(하프)' 글자는 나오지 않는다
   for (let r = 1; r <= sh.getLastRow(); r++) {
     for (let c = 1; c <= 9; c++) {
@@ -1421,7 +1431,7 @@ test('설명줄에는 색깔만 적고 괄호 설명은 붙이지 않는다', ()
   assert.ok(text.indexOf('한 사람씩만') < 0, text);
 });
 
-/* ---------- 같은 요일 설교는 한 달에 두 번까지 ---------- */
+/* ---------- 같은 요일 설교는 한 달에 한 번 ---------- */
 
 /** 평일이 주 5칸이라 명단이 5명이면 매주 같은 요일에 같은 사람이 섭니다. */
 function fiveSermons() {
@@ -1430,7 +1440,7 @@ function fiveSermons() {
   return r;
 }
 
-test('표에서도 같은 요일 설교가 두 번을 넘지 않는다', () => {
+test('표에서도 같은 사람이 그 달 같은 요일에 두 번 설교하지 않는다', () => {
   const { ctx, ss } = prepared(fiveSermons());
   ctx.ceGenerateMonth(2026, 9);
   const sh = ss.getSheetByName('2026-09');
@@ -1448,8 +1458,8 @@ test('표에서도 같은 요일 설교가 두 번을 넘지 않는다', () => {
       if (!name) continue;
       const k = c + '/' + name;
       count[k] = (count[k] || 0) + 1;
-      assert.ok(count[k] <= 2,
-        iso + ' 설교 ' + name + ' 가 그 요일에 ' + count[k] + '번 (두 번까지여야 한다)');
+      assert.ok(count[k] <= 1,
+        iso + ' 설교 ' + name + ' 가 그 요일에 ' + count[k] + '번 (한 번이어야 한다)');
     }
     base += 4; w++;
   }
@@ -1466,11 +1476,11 @@ test('바꾼 칸에 메모가 붙고 배정 직후에도 알려 준다', () => {
     .filter(([k]) => rows.indexOf(Number(k.split(',')[0])) >= 0)
     .map(([, v]) => String(v));
   const sermonNotes = pick([4, 8, 12, 16, 20]);
-  assert.ok(sermonNotes.some(n => n.indexOf('설교가 세 번째라') >= 0), sermonNotes.join(' | '));
+  assert.ok(sermonNotes.some(n => n.indexOf('설교가 두 번째라') >= 0), sermonNotes.join(' | '));
   assert.ok(sermonNotes.every(n => n.indexOf('방송실') < 0), sermonNotes.join(' | '));
 
   const summary = plain(out.notes).join('\n');
-  assert.ok(summary.indexOf('같은 요일 세 번째라 순서를 바꾼 날') >= 0, summary);
+  assert.ok(summary.indexOf('같은 요일 두 번째라 순서를 바꾼 날') >= 0, summary);
   assert.ok(summary.indexOf('방송실') < 0, summary);
   assert.deepStrictEqual(plain(out.warnings), [], '풀렸으면 경고가 없어야 한다');
 });
@@ -1481,9 +1491,9 @@ test('못 풀면 진한 빨강과 함께 이유를 알려 준다', () => {
   const out = ctx.ceGenerateMonth(2026, 9);
   const sh = ss.getSheetByName('2026-09');
 
-  assert.ok(out.warnings.join(' ').indexOf('세 번 이상입니다') >= 0, plain(out.warnings).join(' '));
-  assert.ok(out.notes.join(' ').indexOf('명단 인원을 늘리거나 줄이면') >= 0, plain(out.notes).join(' '));
-  // 세 번째가 되는 칸이 진한 빨강
+  assert.ok(out.warnings.join(' ').indexOf('2번 이상입니다') >= 0, plain(out.warnings).join(' '));
+  assert.ok(out.notes.join(' ').indexOf('명단에 사람을 더 넣으면') >= 0, plain(out.notes).join(' '));
+  // 두 번째가 되는 칸이 진한 빨강
   let painted = 0;
   [4, 8, 12, 16, 20].forEach(r => {
     for (let c = 2; c <= 6; c++) if (sh.getRange(r, c).getBackground() === '#ea9999') painted++;
@@ -1495,7 +1505,7 @@ test('토요일 설교가 되풀이되어도 경고하지 않는다', () => {
   // 토요설교가 한 명이면 그 달 토요일마다 같은 사람입니다. 바꿀 방법이 없으니 알리지 않습니다.
   const { ctx } = prepared(fullRotations());
   const out = ctx.ceGenerateMonth(2026, 9);
-  assert.ok(out.warnings.join(' ').indexOf('세 번 이상입니다') < 0, plain(out.warnings).join(' '));
+  assert.ok(out.warnings.join(' ').indexOf('번 이상입니다') < 0, plain(out.warnings).join(' '));
 });
 
 /* ---------- 명단이 바뀌어도 지난달은 흔들리지 않는다 ---------- */

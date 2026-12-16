@@ -183,14 +183,14 @@ function ceSwapSummaryNotes(sched, grid) {
     var d = sched.dawnDays[i];
     if (d.iso < grid.startIso || d.iso > grid.endIso) continue;
     // 맞바꾼 두 날 모두 메모가 붙으므로, 옮긴 쪽만 셉니다.
-    if (d.dowNoteSermon && d.dowNoteSermon.indexOf('세 번째라') > 0) {
+    if (d.dowNoteSermon && d.dowNoteSermon.indexOf('번째라') > 0) {
       moved.push(ceShortDay(d.iso) + '(' + CE_DOW_NAMES[d.dow] + ')');
     }
   }
 
   var notes = [];
   if (moved.length) {
-    notes.push('같은 요일 세 번째라 순서를 바꾼 날: ' + moved.join(', '));
+    notes.push('같은 요일 ' + ceSameDowOver() + '라 순서를 바꾼 날: ' + moved.join(', '));
   }
   if (notes.length) {
     notes.push('바뀐 칸에 메모가 붙어 있습니다. 칸 오른쪽 위 검은 삼각형에 마우스를 올리면 보입니다.');
@@ -374,9 +374,10 @@ function ceSameDowHintNotes(sched, grid) {
     if (!Object.prototype.hasOwnProperty.call(sched.byIso, iso)) continue;
     if (iso < grid.startIso || iso > grid.endIso) continue;
     if (sched.byIso[iso].dowWarnSermon) {
-      return ['같은 요일에 세 번 이상 걸리는 자리가 남았습니다. 평일이 주 5칸이라 ' +
-        '그 명단 인원이 5의 약수(1·5명)면 같은 요일에 같은 사람이 되풀이됩니다. ' +
-        '명단 인원을 늘리거나 줄이면 풀립니다.'];
+      return ['같은 요일에 ' + (CE_SAME_DOW_MAX + 1) + '번 이상 걸리는 자리가 남았습니다. ' +
+        '한 사람은 한 달에 요일마다 한 번씩, 평일 다섯 번까지만 설 수 있어서 ' +
+        '명단 사람 수가 적거나 휴가가 몰리면 다 풀지 못합니다. ' +
+        '명단에 사람을 더 넣으면 풀립니다.'];
     }
   }
   return [];
@@ -840,7 +841,7 @@ function ceWriteMonthSheet(year, month, grid, sched, cfg, rot) {
         sh.getRange(base, col).setNote(info.blankSermon ? '빈칸' : '휴일');
       }
 
-      // 설교자 줄 메모 (같은 요일 두 번까지 규칙)
+      // 설교자 줄 메모 (같은 요일은 한 달에 한 번 규칙)
       ceWriteNote(sh, base + 1, col, [info.dowNoteSermon, info.dowWarnSermon]);
       if (info.dowWarnSermon) {
         sh.getRange(base + 1, col).setBackground(CE_COLOR.WARN_BG);

@@ -239,7 +239,13 @@ function ceDayGap(isoA, isoB) {
 /* ------------------------------------------------------------------ */
 /* 전체 배정                                                           */
 /* 한 사람이 그 달 같은 요일에 설교할 수 있는 횟수 */
-var CE_SAME_DOW_MAX = 2;
+var CE_SAME_DOW_MAX = 1;
+
+/* 같은 요일 몇 번째인지 사람이 읽는 말로: 1 -> '첫', 2 -> '두' ... */
+var CE_ORDINAL = ['', '첫', '두', '세', '네', '다섯', '여섯'];
+function ceSameDowOver() {
+  return (CE_ORDINAL[CE_SAME_DOW_MAX + 1] || String(CE_SAME_DOW_MAX + 1)) + ' 번째';
+}
 
 /* 메모를 붙일 자리와 문구 */
 var CE_SAME_DOW_FIELDS = {
@@ -247,8 +253,9 @@ var CE_SAME_DOW_FIELDS = {
 };
 
 /**
- * 같은 사람이 그 달 같은 요일에 세 번 이상 설교하게 되면,
- * 세 번째부터 다른 요일 설교자와 순서를 바꿉니다.
+ * 같은 사람이 그 달 같은 요일에 CE_SAME_DOW_MAX 번을 넘겨 설교하게 되면
+ * (지금은 한 번: 같은 요일 두 번째부터) 다른 요일 설교자와 순서를 바꿉니다.
+ * 바꿀 상대는 바로 다음 평일부터 찾고, 뒤에 없으면 앞쪽을 거슬러 찾습니다.
  *
  * 평일(월~금)끼리만 봅니다. 토요일은 명단이 따로 돌고 그 묶음 안에는
  * 토요일밖에 없어서, 순서를 어떻게 바꿔도 요일이 달라지지 않습니다.
@@ -257,7 +264,7 @@ var CE_SAME_DOW_FIELDS = {
 function ceEnforceSameDowLimit(days, field, role, exceptions) {
   var spec = CE_SAME_DOW_FIELDS[field];
   /* tally: 지금 배정 기준으로 '달-요일-사람' 이 몇 번인지. 맞바꿀 때마다 고칩니다.
-     used:  앞에서부터 세며 이미 남겨 둔 횟수. 세 번째 자리를 가려냅니다. */
+     used:  앞에서부터 세며 이미 남겨 둔 횟수. 넘치는 자리를 가려냅니다. */
   var tally = {};
   var used = {};
   function at(box, iso, dow, name) {
@@ -291,6 +298,11 @@ function ceEnforceSameDowLimit(days, field, role, exceptions) {
     var b = ceFindSameDowSwap(days, i, 1, tally, field, role, exceptions) ||
             ceFindSameDowSwap(days, i, -1, tally, field, role, exceptions);
     if (b) {
+      // 이미 지나온 날과 바꾸면, 그날 남겨 둔 횟수도 새 사람 것으로 고칩니다.
+      if (b.iso < a.iso) {
+        bump(used, b.iso, b.dow, b[field], -1);
+        bump(used, b.iso, b.dow, a[field], 1);
+      }
       bump(tally, a.iso, a.dow, a[field], -1);
       bump(tally, b.iso, b.dow, b[field], -1);
       var tmp = a[field];
@@ -300,11 +312,12 @@ function ceEnforceSameDowLimit(days, field, role, exceptions) {
       bump(tally, b.iso, b.dow, b[field], 1);
 
       var day = CE_DOW_NAMES[a.dow] + '요일';
-      a[spec.note] = day + ' ' + spec.label + spec.is + ' 세 번째라 ' + b.iso + ' 과 순서 바꿈';
-      b[spec.note] = a.iso + ' 과 순서 바꿈 (' + day + ' ' + spec.label + ' 세 번째)';
+      var over = ceSameDowOver();
+      a[spec.note] = day + ' ' + spec.label + spec.is + ' ' + over + '라 ' + b.iso + ' 과 순서 바꿈';
+      b[spec.note] = a.iso + ' 과 순서 바꿈 (' + day + ' ' + spec.label + ' ' + over + ')';
     } else {
       a[spec.warn] = CE_DOW_NAMES[a.dow] + '요일 ' + spec.label + spec.is +
-        ' 그 달에 세 번 이상입니다 (바꿀 상대를 찾지 못했습니다)';
+        ' 그 달에 ' + (CE_SAME_DOW_MAX + 1) + '번 이상입니다 (바꿀 상대를 찾지 못했습니다)';
     }
     bump(used, a.iso, a.dow, a[field], 1);
   }
@@ -312,10 +325,10 @@ function ceEnforceSameDowLimit(days, field, role, exceptions) {
 }
 
 /**
- * 같은 요일 세 번째 자리를 풀어 줄 상대를 한 방향으로 찾습니다.
+ * 같은 요일이 넘치는 자리를 풀어 줄 상대를 한 방향으로 찾습니다.
  *   step  1 = 다음 날부터 뒤로,  -1 = 지난 날부터 앞으로
  * 같은 달 안에서, 요일이 다른 평일 중에서 찾습니다.
- * 맞바꾼 뒤 어느 쪽도 같은 요일 두 번을 넘지 않아야 하고,
+ * 맞바꾼 뒤 어느 쪽도 같은 요일 CE_SAME_DOW_MAX 번을 넘지 않아야 하고,
  * 휴가와 부딪히면 넘어갑니다.
  */
 function ceFindSameDowSwap(days, from, step, tally, field, role, exceptions) {
@@ -798,6 +811,7 @@ if (typeof module !== 'undefined') {
     cePickNext: cePickNext,
     ceEnforceSameDowLimit: ceEnforceSameDowLimit,
     CE_SAME_DOW_MAX: CE_SAME_DOW_MAX,
+    ceSameDowOver: ceSameDowOver,
     ceWeekStart: ceWeekStart,
     ceDayGap: ceDayGap,
     CE_USHER_PER_WEEK: CE_USHER_PER_WEEK,
