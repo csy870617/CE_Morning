@@ -12,15 +12,15 @@ var CE_DOW_NAMES = ['일', '월', '화', '수', '목', '금', '토'];
 var CE_ROLE = {
   ALL: 'ALL',
   SERMON: 'SERMON',
-  DOOR: 'DOOR',        // 기도 백업(수)
-  PRAISE: 'PRAISE',    // 기도 백업(토)
+  BACKUP: 'BACKUP',    // 기도 백업 (수·토를 한 주 같은 사람이)
   USHER: 'USHER'
 };
 
 /** 주마다 세우는 현관안내 인원 */
 var CE_USHER_PER_WEEK = 2;
 
-/* [기도 백업] 줄에 그날 몇 명을 세울지 (한 칸에 한 사람씩, 위아래 두 칸) */
+/* 기도 백업은 한 주에 몇 명을 세울지. 그 주 수요일·토요일을 같은 사람들이 맡습니다.
+   (표에서는 위아래 두 칸에 한 사람씩) */
 var CE_SPECIAL_PER_DAY = 2;
 
 /* 한 칸에 여러 이름을 적을 때 쓰는 구분자 */
@@ -39,21 +39,25 @@ var CE_ROLE_LABELS = {
   '': CE_ROLE.ALL,
   '설교': CE_ROLE.SERMON,
   '설교자': CE_ROLE.SERMON,
-  '수요기도백업': CE_ROLE.DOOR,
-  '기도백업(수)': CE_ROLE.DOOR,
-  '기도백업수': CE_ROLE.DOOR,
-  '수요기도': CE_ROLE.DOOR,
-  '수요백업': CE_ROLE.DOOR,
-  '수요현관': CE_ROLE.DOOR,
-  '현관': CE_ROLE.DOOR,
-  '수요저녁현관': CE_ROLE.DOOR,
-  '토요기도백업': CE_ROLE.PRAISE,
-  '기도백업(토)': CE_ROLE.PRAISE,
-  '기도백업토': CE_ROLE.PRAISE,
-  '토요기도': CE_ROLE.PRAISE,
-  '토요백업': CE_ROLE.PRAISE,
-  '토요찬양': CE_ROLE.PRAISE,
-  '찬양': CE_ROLE.PRAISE,
+  '기도백업': CE_ROLE.BACKUP,
+  '백업': CE_ROLE.BACKUP,
+  '기도': CE_ROLE.BACKUP,
+  // 예전 이름 (수·토를 따로 돌리던 때). 이제는 모두 [기도 백업] 하나입니다.
+  '수요기도백업': CE_ROLE.BACKUP,
+  '기도백업(수)': CE_ROLE.BACKUP,
+  '기도백업수': CE_ROLE.BACKUP,
+  '수요기도': CE_ROLE.BACKUP,
+  '수요백업': CE_ROLE.BACKUP,
+  '수요현관': CE_ROLE.BACKUP,
+  '현관': CE_ROLE.BACKUP,
+  '수요저녁현관': CE_ROLE.BACKUP,
+  '토요기도백업': CE_ROLE.BACKUP,
+  '기도백업(토)': CE_ROLE.BACKUP,
+  '기도백업토': CE_ROLE.BACKUP,
+  '토요기도': CE_ROLE.BACKUP,
+  '토요백업': CE_ROLE.BACKUP,
+  '토요찬양': CE_ROLE.BACKUP,
+  '찬양': CE_ROLE.BACKUP,
   '현관안내': CE_ROLE.USHER,
   '안내': CE_ROLE.USHER
 };
@@ -186,19 +190,29 @@ function ceIsAvailable(name, iso, role, exceptions) {
 /* 로테이션                                                            */
 /* ------------------------------------------------------------------ */
 
+/** 여러 날 모두 설 수 있는지 (기도 백업처럼 한 주 여러 날을 같은 사람이 맡을 때) */
+function ceIsAvailableAll(name, isos, role, exceptions) {
+  for (var i = 0; i < isos.length; i++) {
+    if (!ceIsAvailable(name, isos[i], role, exceptions)) return false;
+  }
+  return true;
+}
+
 /**
  * ptr 위치부터 돌면서 그날 가능한 첫 사람을 뽑습니다.
  * 휴가인 사람은 건너뛰고, 건너뛴 사람의 차례는 소진되지 않습니다
  * (다음 바퀴에 다시 돌아옵니다).
+ * iso 에 날짜 배열을 주면 그 날들 모두 설 수 있는 사람만 고릅니다.
  */
 function cePickNext(list, ptr, iso, role, exceptions, blocked) {
   if (!list || list.length === 0) return { name: '', ptr: ptr, skipped: [] };
+  var isos = Object.prototype.toString.call(iso) === '[object Array]' ? iso : [iso];
   var skipped = [];
   for (var k = 0; k < list.length; k++) {
     var idx = (ptr + k) % list.length;
     var name = list[idx];
     var free = !blocked || blocked.indexOf(name) < 0;
-    if (free && ceIsAvailable(name, iso, role, exceptions)) {
+    if (free && ceIsAvailableAll(name, isos, role, exceptions)) {
       return { name: name, ptr: (idx + 1) % list.length, skipped: skipped };
     }
     skipped.push(name);
@@ -397,10 +411,9 @@ function ceParseRosterName(raw) {
  *
  * 이름 옆에 (하프) 라고 적은 사람은 두 바퀴에 한 번만 섭니다.
  * 그래서 (하프) 가 있으면 두 바퀴를 이어 붙인 명단으로 돌립니다.
- *   [가, 나(하프), 다]  ->  [가, 나, 다,  가, 다]
- * (하프) 가 여럿이면 첫째 바퀴·둘째 바퀴에 번갈아 나눠 넣어
- * 두 바퀴 길이가 비슷하게 유지되게 합니다.
- *   [가, 나(하프), 다, 라(하프)]  ->  [가, 나, 다,  가, 다, 라]
+ * (하프) 인 사람은 모두 첫째 바퀴에 서고 둘째 바퀴에 쉽니다.
+ *   [가, 나(하프), 다]               ->  [가, 나, 다,  가, 다]
+ *   [가, 나(하프), 다, 라(하프)]     ->  [가, 나, 다, 라,  가, 다]
  * (하프) 가 없으면 적은 그대로입니다.
  */
 function ceExpandHalf(rawList) {
@@ -409,7 +422,7 @@ function ceExpandHalf(rawList) {
   for (var i = 0; i < (rawList || []).length; i++) {
     var it = ceParseRosterName(rawList[i]);
     if (!it.name) continue;
-    if (it.half) { it.lap = halfCount % 2; halfCount++; }
+    if (it.half) { it.lap = 0; halfCount++; }
     items.push(it);
   }
   var out = [];
@@ -428,14 +441,30 @@ function ceExpandHalf(rawList) {
 }
 
 /**
+ * 기도 백업 요일 (월=1 ... 토=6, 작은 순). 설정에 없으면 수·토.
+ * 예전 설정(수·토를 따로 적던 doorDows·praiseDows)도 합쳐서 받습니다.
+ */
+function ceBackupDows(cfg) {
+  var src = (cfg && cfg.backupDows && cfg.backupDows.length) ? cfg.backupDows
+    : [].concat((cfg && cfg.doorDows) || [], (cfg && cfg.praiseDows) || []);
+  var out = [];
+  for (var i = 0; i < src.length; i++) {
+    if (src[i] >= 1 && src[i] <= 6 && out.indexOf(src[i]) < 0) out.push(src[i]);
+  }
+  if (!out.length) out = [3, 6];
+  out.sort(function (a, b) { return a - b; });
+  return out;
+}
+
+/**
  * 기준일(anchor)부터 endIso 까지 하루도 빠짐없이 걸어가며 배정합니다.
  * 저장된 포인터를 쓰지 않으므로 몇 번을 다시 돌려도 결과가 같습니다.
  *
- * cfg        : { anchor, dawnDows, doorDows }
- * rotations  : { sermon: [], satSermon: [], door: [], praise: [], holidaySermon: [], usher: [] }
+ * cfg        : { anchor, dawnDows, satDows, backupDows }
+ * rotations  : { sermon: [], satSermon: [], backup: [], holidaySermon: [], usher: [] }
  * exceptions : [{ name, start, end, role }]
  *
- * 반환: { byIso: { 'YYYY-MM-DD': {...} }, dawnDays: [...], doorDays: [...] }
+ * 반환: { byIso: { 'YYYY-MM-DD': {...} }, dawnDays: [...], backupDays: [...], usherWeeks: [...] }
  */
 function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr) {
   var anchor = ceParseIso(cfg.anchor);
@@ -444,17 +473,17 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr) {
 
   var dawnDows = cfg.dawnDows && cfg.dawnDows.length ? cfg.dawnDows : [1, 2, 3, 4, 5, 6];
   var satDows = cfg.satDows && cfg.satDows.length ? cfg.satDows : [6];
-  var doorDows = cfg.doorDows && cfg.doorDows.length ? cfg.doorDows : [3];
-  var praiseDows = cfg.praiseDows && cfg.praiseDows.length ? cfg.praiseDows : [6];
+  var backupDows = ceBackupDows(cfg);
+  var usherDow = backupDows[0];          // 현관안내는 그 주 첫 기도 백업 요일(보통 수요일)에 잡습니다
 
   var dawnDays = [];
-  var doorDays = [];
-  var praiseDays = [];
+  var backupDays = [];
   var usherWeeks = [];
+  var backupWeek = {};                   // 주 시작(월) -> 그 주 기도 백업 두 사람
 
   // 명단마다 자기 순번을 따로 갖습니다.
   var ptr = {
-    sermon: 0, satSermon: 0, door: 0, praise: 0, holidaySermon: 0, usher: 0
+    sermon: 0, satSermon: 0, backup: 0, holidaySermon: 0, usher: 0
   };
 
   function has(key) {
@@ -519,6 +548,25 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr) {
    * busy 에 든 사람(그 주 기도 백업)과 이미 뽑은 사람은 건너뜁니다.
    * 건너뛴 사람의 차례는 소모되지 않아 다음 주에 그대로 돌아옵니다.
    */
+  /**
+   * 기도 백업은 주 단위입니다. 그 주 첫 기도 백업 날에 두 사람을 뽑아
+   * 그 주 수요일·토요일을 함께 맡깁니다. 그 주 기도 백업 날 모두 설 수 있는
+   * 사람만 고릅니다 (하루라도 빠지면 그 주는 다음 사람이 맡고, 차례는 다음 주에 돌아옵니다).
+   * 휴일·빈칸인 날은 따지지 않습니다. 그 주가 통째로 휴일·빈칸이면 순번을 쓰지 않습니다.
+   */
+  function pickBackupWeek(firstIso) {
+    var wk = ceWeekStart(firstIso);
+    var days = [];
+    for (var b = 0; b < backupDows.length; b++) {
+      var bIso = ceIso(ceAddDays(ceParseIso(wk), backupDows[b] - 1));
+      if (bIso < firstIso) continue;               // 기준일 앞
+      if (ceIsBlank(bIso, CE_ROLE.BACKUP, ex) || ceIsHoliday(bIso, CE_ROLE.BACKUP, ex)) continue;
+      days.push(bIso);
+    }
+    if (!days.length) return [];
+    return takeMany('backup', days, CE_ROLE.BACKUP, CE_SPECIAL_PER_DAY);
+  }
+
   function takeMany(key, iso, role, count, busy) {
     var out = [];
     var blocked = (busy || []).slice();
@@ -569,38 +617,28 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr) {
       });
     }
 
-    if (doorDows.indexOf(dow) >= 0) {
-      var blankDoor = ceIsBlank(iso, CE_ROLE.DOOR, ex);
-      var offDoor = blankDoor || ceIsHoliday(iso, CE_ROLE.DOOR, ex);
-      var doorNames = offDoor ? [] : takeMany('door', iso, CE_ROLE.DOOR, CE_SPECIAL_PER_DAY);
-      doorDays.push({
+    if (backupDows.indexOf(dow) >= 0) {
+      var bWeek = ceWeekStart(iso);
+      if (!backupWeek[bWeek]) backupWeek[bWeek] = pickBackupWeek(iso);
+      var blankBackup = ceIsBlank(iso, CE_ROLE.BACKUP, ex);
+      var offBackup = blankBackup || ceIsHoliday(iso, CE_ROLE.BACKUP, ex);
+      var backupNames = offBackup ? [] : backupWeek[bWeek].slice();
+      backupDays.push({
         iso: iso, dow: dow,
-        doors: doorNames, door: doorNames.join(CE_NAME_JOIN),
-        offDoor: offDoor, blankDoor: blankDoor,
-        gapDoor: !offDoor && has('door') && doorNames.length < CE_SPECIAL_PER_DAY
+        backups: backupNames, backup: backupNames.join(CE_NAME_JOIN),
+        offBackup: offBackup, blankBackup: blankBackup,
+        gapBackup: !offBackup && has('backup') && backupNames.length < CE_SPECIAL_PER_DAY
       });
     }
 
-    if (doorDows.indexOf(dow) >= 0) {
-      // 현관안내는 그 주의 수요일을 기준으로 한 번, 두 명씩 세웁니다.
-      // 그 주 기도 백업(수·토)과 겹치면 안 되므로, 자리만 잡아 두고
+    if (dow === usherDow) {
+      // 현관안내는 그 주에 한 번, 두 명씩 세웁니다.
+      // 그 주 기도 백업과 겹치면 안 되므로, 자리만 잡아 두고
       // 그 주 배정이 다 끝난 뒤에 아래에서 한꺼번에 뽑습니다.
       usherWeeks.push({
         iso: iso, dow: dow, ushers: [],
         offUsher: ceIsHolidayForRoleOnly(iso, CE_ROLE.USHER, ex),
         gapUsher: false
-      });
-    }
-
-    if (praiseDows.indexOf(dow) >= 0) {
-      var blankPraise = ceIsBlank(iso, CE_ROLE.PRAISE, ex);
-      var offPraise = blankPraise || ceIsHoliday(iso, CE_ROLE.PRAISE, ex);
-      var praiseNames = offPraise ? [] : takeMany('praise', iso, CE_ROLE.PRAISE, CE_SPECIAL_PER_DAY);
-      praiseDays.push({
-        iso: iso, dow: dow,
-        praises: praiseNames, praise: praiseNames.join(CE_NAME_JOIN),
-        offPraise: offPraise, blankPraise: blankPraise,
-        gapPraise: !offPraise && has('praise') && praiseNames.length < CE_SPECIAL_PER_DAY
       });
     }
   }
@@ -622,8 +660,7 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr) {
   function markAll(iso2, names) {
     for (var q = 0; q < names.length; q++) markBusy(iso2, names[q]);
   }
-  for (bi = 0; bi < doorDays.length; bi++) markAll(doorDays[bi].iso, doorDays[bi].doors);
-  for (bi = 0; bi < praiseDays.length; bi++) markAll(praiseDays[bi].iso, praiseDays[bi].praises);
+  for (bi = 0; bi < backupDays.length; bi++) markAll(backupDays[bi].iso, backupDays[bi].backups);
 
   var usherMonth = '';
   for (bi = 0; bi < usherWeeks.length; bi++) {
@@ -647,11 +684,11 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr) {
   function slot(iso) {
     if (!byIso[iso]) {
       byIso[iso] = {
-        iso: iso, preacher: '', door: '', praise: '',
-        doors: [], praises: [], ushers: [],
-        offSermon: false, offDoor: false, offPraise: false, offUsher: false,
-        blankSermon: false, blankDoor: false, blankPraise: false,
-        gapSermon: false, gapDoor: false, gapPraise: false, gapUsher: false,
+        iso: iso, preacher: '', backup: '',
+        backups: [], ushers: [],
+        offSermon: false, offBackup: false, offUsher: false,
+        blankSermon: false, blankBackup: false,
+        gapSermon: false, gapBackup: false, gapUsher: false,
         dowNoteSermon: '', dowWarnSermon: ''
       };
     }
@@ -669,23 +706,14 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr) {
     cell.dowNoteSermon = day.dowNoteSermon || '';
     cell.dowWarnSermon = day.dowWarnSermon || '';
   }
-  for (i = 0; i < doorDays.length; i++) {
-    var wd = doorDays[i];
-    var dc = slot(wd.iso);
-    dc.door = wd.door;
-    dc.doors = wd.doors;
-    dc.offDoor = !!wd.offDoor;
-    dc.blankDoor = !!wd.blankDoor;
-    dc.gapDoor = !!wd.gapDoor;
-  }
-  for (i = 0; i < praiseDays.length; i++) {
-    var pd = praiseDays[i];
-    var pc = slot(pd.iso);
-    pc.praise = pd.praise;
-    pc.praises = pd.praises;
-    pc.offPraise = !!pd.offPraise;
-    pc.blankPraise = !!pd.blankPraise;
-    pc.gapPraise = !!pd.gapPraise;
+  for (i = 0; i < backupDays.length; i++) {
+    var bd = backupDays[i];
+    var bc = slot(bd.iso);
+    bc.backup = bd.backup;
+    bc.backups = bd.backups;
+    bc.offBackup = !!bd.offBackup;
+    bc.blankBackup = !!bd.blankBackup;
+    bc.gapBackup = !!bd.gapBackup;
   }
   for (i = 0; i < usherWeeks.length; i++) {
     var uw = usherWeeks[i];
@@ -696,8 +724,7 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr) {
   }
 
   return {
-    byIso: byIso, dawnDays: dawnDays, doorDays: doorDays,
-    praiseDays: praiseDays, usherWeeks: usherWeeks,
+    byIso: byIso, dawnDays: dawnDays, backupDays: backupDays, usherWeeks: usherWeeks,
     monthStart: monthStart
   };
 }
@@ -756,6 +783,8 @@ if (typeof module !== 'undefined') {
     ceIso: ceIso,
     ceAddDays: ceAddDays,
     ceParseDowList: ceParseDowList,
+    ceBackupDows: ceBackupDows,
+    ceIsAvailableAll: ceIsAvailableAll,
     ceNormalizeRole: ceNormalizeRole,
     CE_HOLIDAY_NAMES: CE_HOLIDAY_NAMES,
     CE_BLANK_NAMES: CE_BLANK_NAMES,

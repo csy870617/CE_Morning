@@ -122,6 +122,11 @@ function ceCellToIso(v) {
 /* 설정                                                                */
 /* ------------------------------------------------------------------ */
 
+var CE_BACKUP_DOWS_KEY = '기도 백업 요일';
+/* 예전 설정 이름 (수요일·토요일 기도 백업을 따로 돌리던 때) */
+var CE_OLD_BACKUP_WED_KEYS = ['기도 백업(수) 요일', '수요백업 요일', '수요현관 요일', '수요저녁 요일'];
+var CE_OLD_BACKUP_SAT_KEYS = ['기도 백업(토) 요일', '토요백업 요일', '토요찬양 요일'];
+
 function ceReadConfig() {
   var sh = ceSheet(CE_TAB.SETTINGS, false);
   if (!sh) throw new Error('"' + CE_TAB.SETTINGS + '" 탭이 없습니다. 메뉴에서 [초기 설정 만들기] 를 먼저 눌러 주세요.');
@@ -171,13 +176,23 @@ function ceReadConfig() {
     return weekOnly;
   }
 
+  // 기도 백업 요일. 예전에는 수요일·토요일을 따로 적었으므로, 새 항목이 없으면
+  // 예전 두 항목을 합쳐 씁니다.
+  var backupDows;
+  if (String(pick([CE_BACKUP_DOWS_KEY], '')).trim() !== '') {
+    backupDows = dows([CE_BACKUP_DOWS_KEY], '수,토', CE_BACKUP_DOWS_KEY);
+  } else {
+    backupDows = ceBackupDows({
+      doorDows: dows(CE_OLD_BACKUP_WED_KEYS, '수', CE_OLD_BACKUP_WED_KEYS[0]),
+      praiseDows: dows(CE_OLD_BACKUP_SAT_KEYS, '토', CE_OLD_BACKUP_SAT_KEYS[0])
+    });
+  }
+
   return {
     anchor: anchor,
     dawnDows: dows(['새벽예배 요일'], '월,화,수,목,금,토', '새벽예배 요일'),
     satDows: dows(['토요 별도 요일', '토요별도 요일'], '토', '토요 별도 요일'),
-    // '수요백업 요일'·'토요백업 요일' 등은 예전 이름입니다. 같이 받습니다.
-    doorDows: dows(['기도 백업(수) 요일', '수요백업 요일', '수요현관 요일', '수요저녁 요일'], '수', '기도 백업(수) 요일'),
-    praiseDows: dows(['기도 백업(토) 요일', '토요백업 요일', '토요찬양 요일'], '토', '기도 백업(토) 요일')
+    backupDows: ceBackupDows({ backupDows: backupDows })
   };
 }
 
@@ -194,20 +209,16 @@ function ceReadConfig() {
  *             (뜻이 달라진 이름만 적습니다. '설교자' 처럼 그냥 다르게
  *              쓰신 이름은 그대로 두고 알아보기만 합니다.)
  */
-var CE_HALF_NOTE = ' 이름 옆에 (하프) 라고 적으면 두 바퀴에 한 번만 섭니다. 예) 홍길동(하프)';
+var CE_HALF_NOTE = ' 이름 옆에 (하프) 라고 적으면 두 바퀴에 한 번만(첫 바퀴에) 섭니다. 예) 홍길동(하프)';
 var CE_ROTATION_COLUMNS = [
   { key: 'sermon', header: '설교',
     note: '평일 새벽 설교자 명단.' + CE_HALF_NOTE },
   { key: 'satSermon', header: '토요설교',
     note: '토요일 설교자 명단. 비워 두면 [설교] 명단으로 그냥 이어서 돕니다.' + CE_HALF_NOTE },
-  { key: 'door', header: '기도 백업(수)',
-    note: '수요일 기도 백업 명단. 표 [기도 백업] 줄의 수요일 칸에 두 명씩 들어갑니다. ' +
-      '그날 설교자와 겹쳐도 바꾸지 않고 순서대로 돕니다.' + CE_HALF_NOTE,
-    renameFrom: ['수요백업', '수요현관', '수요저녁 현관', '현관'] },
-  { key: 'praise', header: '기도 백업(토)',
-    note: '토요일 기도 백업 명단. 표 [기도 백업] 줄의 토요일 칸에 두 명씩 들어갑니다. ' +
-      '그날 설교자와 겹쳐도 바꾸지 않고 순서대로 돕니다.' + CE_HALF_NOTE,
-    renameFrom: ['토요백업', '토요찬양', '찬양'] },
+  { key: 'backup', header: '기도 백업',
+    note: '기도 백업 명단. 한 주에 두 명이 그 주 수요일·토요일을 함께 맡고, ' +
+      '다음 주에는 다음 두 명이 맡습니다. 그날 설교자와 겹쳐도 바꾸지 않고 순서대로 돕니다.' + CE_HALF_NOTE,
+    renameFrom: ['기도 백업(수)', '수요백업', '수요현관', '수요저녁 현관', '현관'] },
   { key: 'holidaySermon', header: '휴일(설교)',
     note: '달력(예외자)에 [휴일] 로 적은 날의 설교자 명단. 평일·토요 순번과 따로 돕니다. ' +
       '비워 두면 그 칸은 빈 칸으로 남습니다 (직접 입력).' },
@@ -243,12 +254,13 @@ function ceMatchRotationKey(header) {
   var sat = h.indexOf('토') >= 0;
   var wed = h.indexOf('수') >= 0;
 
-  if (h.indexOf('찬양') >= 0) return 'praise';          // 예전 이름: 토요찬양
-  if (h.indexOf('현관') >= 0) return 'door';            // 예전 이름: 수요현관
+  // 기도 백업은 이제 하나입니다. 예전 토요일 쪽 열(기도 백업(토)·토요백업·토요찬양)은
+  // 'oldSatBackup' 으로 알아만 두고 읽지는 않습니다. 초기 설정 때 쓰지 않는 열이라고 알려 드립니다.
+  if (h.indexOf('찬양') >= 0) return 'oldSatBackup';
+  if (h.indexOf('현관') >= 0) return 'backup';          // 예전 이름: 수요현관
   if (h.indexOf('백업') >= 0) {
-    if (sat) return 'praise';
-    if (wed) return 'door';
-    return '';
+    if (sat && !wed) return 'oldSatBackup';
+    return 'backup';
   }
   if (h.indexOf('설교') >= 0) return sat ? 'satSermon' : 'sermon';
   return '';
@@ -301,6 +313,7 @@ function ceReadRotations() {
   rot._people = {};
   for (var key in colMap) {
     if (!Object.prototype.hasOwnProperty.call(colMap, key)) continue;
+    if (!Object.prototype.hasOwnProperty.call(rot, key)) continue;   // 이제 쓰지 않는 열
     var col = colMap[key] - 1;
     var raw = [];
     for (var r = 0; r < values.length; r++) {
@@ -325,8 +338,7 @@ function ceReadRotations() {
  */
 function ceRoleLabel(role) {
   if (role === CE_ROLE.SERMON) return '설교';
-  if (role === CE_ROLE.DOOR) return '수요기도백업';
-  if (role === CE_ROLE.PRAISE) return '토요기도백업';
+  if (role === CE_ROLE.BACKUP) return '기도백업';
   if (role === CE_ROLE.USHER) return '현관안내';
   return '전체';
 }

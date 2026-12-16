@@ -21,18 +21,19 @@ var CE_SETTING_ROWS = [
     '이 요일은 [토요설교] 명단으로 따로 돌립니다. ' +
     '비워 두면 평일 [설교] 명단으로 그냥 이어서 돕니다.',
     ['토요별도 요일']],
-  ['기도 백업(수) 요일', '수',
-    '[기도 백업(수)] 담당을 배정할 요일. 표 [기도 백업] 줄의 이 요일 칸에 두 명씩 들어갑니다. ' +
-    '[현관안내] 날짜도 이 요일로 잡습니다.',
-    ['수요백업 요일', '수요현관 요일', '수요저녁 요일']],
-  ['기도 백업(토) 요일', '토',
-    '[기도 백업(토)] 담당을 배정할 요일. 표 [기도 백업] 줄의 이 요일 칸에 두 명씩 들어갑니다.',
-    ['토요백업 요일', '토요찬양 요일']]
+  ['기도 백업 요일', '수,토',
+    '[기도 백업] 담당을 세울 요일. 한 주에 두 명이 이 요일들을 함께 맡고, ' +
+    '다음 주에는 [기도 백업] 명단의 다음 두 명이 맡습니다. ' +
+    '[현관안내] 날짜는 이 중 첫 요일로 잡습니다.',
+    // 예전에는 수요일·토요일을 따로 적었습니다. 있으면 둘을 합쳐 이 항목 하나로 바꿉니다.
+    ['기도 백업(수) 요일', '수요백업 요일', '수요현관 요일', '수요저녁 요일',
+     '기도 백업(토) 요일', '토요백업 요일', '토요찬양 요일'], true]
 ];
 
 function ceSetupAll() {
   var created = [];
   var updated = [];
+  var notices = [];               // 고치지 못해 직접 손봐 주셔야 하는 것
   var renamed = ceRenameLegacyTabs();
   ceRemoveQtTab();                // 예전 '생명의 삶' 탭은 이제 쓰지 않습니다
   try {
@@ -42,10 +43,10 @@ function ceSetupAll() {
   }
 
   if (ceSetupSettings()) created.push(CE_TAB.SETTINGS);
-  else ceDescribeUpgrade(CE_TAB.SETTINGS, ceUpgradeSettings(), '항목', updated);
+  else ceDescribeUpgrade(CE_TAB.SETTINGS, ceUpgradeSettings(), '항목', updated, notices);
 
   if (ceSetupRotation()) created.push(CE_TAB.ROTATION);
-  else ceDescribeUpgrade(CE_TAB.ROTATION, ceUpgradeRotation(), '명단', updated);
+  else ceDescribeUpgrade(CE_TAB.ROTATION, ceUpgradeRotation(), '명단', updated, notices);
 
   if (!ceSheet(CE_TAB.CALENDAR, false)) {
     var today = new Date();
@@ -54,11 +55,14 @@ function ceSetupAll() {
   }
   ceOrderTabs(null);
 
-  return { created: created, updated: updated, renamed: renamed };
+  return { created: created, updated: updated, renamed: renamed, notices: notices };
 }
 
-/** 보완한 내용을 사람이 읽을 한 줄씩으로 옮겨 담습니다. */
-function ceDescribeUpgrade(tab, up, what, out) {
+/**
+ * 보완한 내용을 사람이 읽을 한 줄씩으로 옮겨 담습니다.
+ * 직접 손봐 주셔야 하는 것(쓰지 않는 열 등)은 notices 에 따로 담습니다.
+ */
+function ceDescribeUpgrade(tab, up, what, out, notices) {
   if (up.added.length) {
     out.push(tab + ': ' + what + ' ' + up.added.join(', ') + ' 추가');
   }
@@ -68,6 +72,7 @@ function ceDescribeUpgrade(tab, up, what, out) {
   if (up.refreshed.length) {
     out.push(tab + ': 설명 ' + up.refreshed.length + '개를 최신 내용으로 맞춤');
   }
+  for (var u = 0; u < (up.unused || []).length; u++) (notices || out).push(tab + ': ' + up.unused[u]);
   return out;
 }
 
@@ -93,9 +98,10 @@ function ceUpgradeSettings() {
   var added = [];
   var renamed = [];
   var refreshed = [];
+  var dropRows = [];
   for (var r = 0; r < CE_SETTING_ROWS.length; r++) {
     var def = CE_SETTING_ROWS[r];
-    var name = def[0], note = def[2], aliases = def[3] || [];
+    var name = def[0], note = def[2], aliases = def[3] || [], merge = !!def[4];
 
     var at = rowOf[name] || 0;
     var oldName = '';
@@ -116,13 +122,37 @@ function ceUpgradeSettings() {
 
     if (oldName) {
       sh.getRange(at, 1).setValue(name).setFontWeight('bold');
-      renamed.push(oldName + ' → ' + name);
+      if (merge) {
+        // 예전 항목 여럿(수요일·토요일)을 한 줄로 합칩니다. 값은 요일을 모두 모읍니다.
+        var olds = [];
+        var dowsAll = [];
+        for (var m = 0; m < aliases.length; m++) {
+          var row = rowOf[aliases[m]];
+          if (!row) continue;
+          olds.push(aliases[m]);
+          var parsed = ceParseDowList(sh.getRange(row, 2).getValue());
+          for (var p = 0; p < parsed.length; p++) {
+            if (dowsAll.indexOf(parsed[p]) < 0) dowsAll.push(parsed[p]);
+          }
+          if (row !== at) dropRows.push(row);
+        }
+        dowsAll.sort(function (x, y) { return x - y; });
+        var txt = dowsAll.map(function (dw) { return CE_DOW_NAMES[dw]; }).join(',');
+        sh.getRange(at, 2).setValue(txt || def[1]);
+        renamed.push(olds.join('·') + ' → ' + name);
+      } else {
+        renamed.push(oldName + ' → ' + name);
+      }
     }
     if (String(sh.getRange(at, 3).getValue() || '').trim() !== note) {
       sh.getRange(at, 3).setValue(note).setWrap(true);
       refreshed.push(name);
     }
   }
+
+  // 합쳐서 필요 없어진 예전 줄은 지웁니다 (아래부터 지워야 줄 번호가 안 밀립니다).
+  dropRows.sort(function (x, y) { return y - x; });
+  for (var dr = 0; dr < dropRows.length; dr++) sh.deleteRow(dropRows[dr]);
 
   // 설명이 길어졌으니 읽을 수 있게 폭을 맞춰 둡니다.
   if (added.length || renamed.length || refreshed.length) {
@@ -170,7 +200,13 @@ function ceUpgradeRotation() {
     added.push(def.header);
     col++;
   }
-  return { added: added, renamed: fresh.renamed, refreshed: fresh.refreshed };
+  var unused = [];
+  if (found.oldSatBackup) {
+    unused.push('[' + sh.getRange(1, found.oldSatBackup).getValue() + '] 열(' +
+      ceColumnLetter(found.oldSatBackup) + '열)은 이제 쓰지 않습니다. 기도 백업은 [기도 백업] 명단 하나로 ' +
+      '수·토를 함께 돕니다. 필요한 이름은 [기도 백업] 열로 옮기고 이 열은 지워 주세요');
+  }
+  return { added: added, renamed: fresh.renamed, refreshed: fresh.refreshed, unused: unused };
 }
 
 /**
@@ -266,7 +302,7 @@ function ceSetupRotation() {
     .setFontColor('#666666');
   sh.getRange(4, guide).setValue('머리글 이름으로 찾으므로 열 순서는 바꾸셔도 됩니다.')
     .setFontColor('#666666');
-  sh.getRange(5, guide).setValue('이름 옆에 (하프) 라고 적으면 두 바퀴에 한 번만 섭니다.  예) 홍길동(하프)')
+  sh.getRange(5, guide).setValue('이름 옆에 (하프) 라고 적으면 두 바퀴에 한 번만(첫 바퀴에) 섭니다.  예) 홍길동(하프)')
     .setFontColor('#666666');
 
   for (var c = 1; c <= n; c++) sh.setColumnWidth(c, 130);

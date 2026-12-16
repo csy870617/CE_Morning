@@ -10,7 +10,8 @@
  *   2  (하프) 인 사람은 두 바퀴에 한 번 선다 (보통 사람의 절반)
  *   3  같은 요일 때문에 바꾼 자리는 같은 달·같은 요일 묶음(평일) 안에서만
  *   4  같은 사람이 그 달 같은 요일 설교에 두 번까지 (못 풀면 경고)
- *   5  현관안내는 그 주 기도 백업(수·토)과 겹치지 않고, 주 안에 중복이 없다
+ *   5  현관안내는 그 주 기도 백업과 겹치지 않고, 주 안에 중복이 없다
+ *   5b 기도 백업은 한 주 안의 백업 요일(수·토)을 같은 두 사람이 맡는다
  *   6  예외자(휴가)는 그 역할에 배정되지 않는다
  *   7  휴일은 휴일 명단에서만 채운다 (명단이 비면 빈칸)
  *   8  배정된 이름은 반드시 그 명단 안의 이름
@@ -88,8 +89,7 @@ function audit(label, cfg, rot, ex, y, m) {
   s.usherWeeks.forEach(w => {
     const wk = R.ceWeekStart(w.iso);
     const busy = [];
-    s.doorDays.forEach(d => { if (R.ceWeekStart(d.iso) === wk) busy.push.apply(busy, d.doors); });
-    s.praiseDays.forEach(d => { if (R.ceWeekStart(d.iso) === wk) busy.push.apply(busy, d.praises); });
+    s.backupDays.forEach(d => { if (R.ceWeekStart(d.iso) === wk) busy.push.apply(busy, d.backups); });
     w.ushers.forEach(n => {
       if (busy.indexOf(n) >= 0) bad(tag + ' ' + w.iso + ' 현관안내 ' + n + ' 가 그 주 백업과 겹친다');
     });
@@ -100,9 +100,9 @@ function audit(label, cfg, rot, ex, y, m) {
   });
 
   ex.forEach(e => {
-    if (R.ceIsHolidayName(e.name)) return;
+    if (R.ceIsHolidayName(e.name) || R.ceIsBlankName(e.name)) return;
     const pairs = [[R.CE_ROLE.SERMON, 'preacher', '설교'],
-      [R.CE_ROLE.DOOR, 'doors', '기도 백업(수)'], [R.CE_ROLE.PRAISE, 'praises', '기도 백업(토)']];
+      [R.CE_ROLE.BACKUP, 'backups', '기도 백업']];
     for (const iso in s.byIso) {
       if (iso < e.start || iso > e.end) continue;
       pairs.forEach(([role, field, name]) => {
@@ -134,15 +134,23 @@ function audit(label, cfg, rot, ex, y, m) {
       bad(tag + ' ' + d.iso + ' 설교자 ' + d.preacher + ' 가 명단 밖');
     }
   });
-  s.doorDays.forEach(d => d.doors.forEach(n => {
-    if (pool('door').indexOf(n) < 0) bad(tag + ' ' + d.iso + ' 기도 백업(수) ' + n + ' 가 명단 밖');
+  s.backupDays.forEach(d => d.backups.forEach(n => {
+    if (pool('backup').indexOf(n) < 0) bad(tag + ' ' + d.iso + ' 기도 백업 ' + n + ' 가 명단 밖');
   }));
-  s.praiseDays.forEach(d => d.praises.forEach(n => {
-    if (pool('praise').indexOf(n) < 0) bad(tag + ' ' + d.iso + ' 기도 백업(토) ' + n + ' 가 명단 밖');
-  }));
+  // 한 주 안의 백업 요일은 같은 두 사람 (휴일·빈칸으로 비운 날은 빼고)
+  const pairOfWeek = {};
+  s.backupDays.forEach(d => {
+    if (!d.backups.length) return;
+    const wk = R.ceWeekStart(d.iso), v = d.backups.join(',');
+    if (pairOfWeek[wk] && pairOfWeek[wk].v !== v) {
+      bad(tag + ' ' + d.iso + ' 기도 백업이 같은 주 ' + pairOfWeek[wk].iso + ' 와 다르다: ' +
+        pairOfWeek[wk].v + ' / ' + v);
+    }
+    if (!pairOfWeek[wk]) pairOfWeek[wk] = { iso: d.iso, v: v };
+  });
   // 한 칸 안에 같은 사람이 두 번 들어가지 않는다
-  s.doorDays.concat(s.praiseDays).forEach(d => {
-    const names = d.doors || d.praises;
+  s.backupDays.forEach(d => {
+    const names = d.backups;
     if (names.filter((v, i, a) => a.indexOf(v) === i).length !== names.length) {
       bad(tag + ' ' + d.iso + ' 기도 백업에 같은 사람이 두 번: ' + names.join(','));
     }
@@ -174,7 +182,7 @@ function auditStability(label, cfg, rot, ex, months) {
     for (const iso in s.byIso) {
       if (iso < g.startIso || iso > g.endIso) continue;      // 그 시트에 그려지는 날만
       const a = s.byIso[iso];
-      keep(iso, [a.preacher, a.door, a.praise].join('|'));
+      keep(iso, [a.preacher, a.backup].join('|'));
     }
     s.usherWeeks.filter(w => w.iso >= g.startIso && w.iso <= g.endIso)
       .forEach(w => keep('현관안내 ' + w.iso, w.ushers.join(',')));
@@ -185,6 +193,7 @@ function auditStability(label, cfg, rot, ex, months) {
 /**
  * (하프) 인 사람은 보통 사람의 절반만 선다.
  * 예외 없이 오래 돌려 그 명단에서 선 횟수를 셉니다.
+ * 기도 백업은 한 주에 수·토 두 번이 한 차례이므로 주 단위로 셉니다.
  * 같은 요일 규칙으로 바꾼 자리는 같은 달 안에서 맞바꾸므로 횟수는 그대로입니다.
  */
 function auditHalf(label, cfg, raw, key, field, y, m) {
@@ -193,10 +202,16 @@ function auditHalf(label, cfg, raw, key, field, y, m) {
   const count = {};
   const days = field === 'preacher'
     ? s.dawnDays.filter(d => d.smGroup === key && !d.offSermon).map(d => [d.preacher])
-    : (field === 'doors' ? s.doorDays : s.praiseDays).map(d => d[field]);
+    : s.backupDays.filter((d, i, a) => !a.slice(0, i).some(p => R.ceWeekStart(p.iso) === R.ceWeekStart(d.iso)))
+      .map(d => d[field]);
   days.forEach(names => names.forEach(n => { if (n) count[n] = (count[n] || 0) + 1; }));
   const people = raw[key].map(R.ceParseRosterName);
   const full = people.filter(p => !p.half).map(p => count[p.name] || 0);
+  // (하프) 는 첫 바퀴부터 선다: 명단 맨 처음 한 바퀴 안에 모두 한 번씩 나온다
+  const firstLap = R.ceExpandHalf(raw[key]).slice(0, raw[key].length);
+  people.filter(p => p.half).forEach(p => {
+    if (firstLap.indexOf(p.name) < 0) bad(label + ' ' + key + ' (하프) ' + p.name + ' 가 첫 바퀴에 없다');
+  });
   const half = people.filter(p => p.half).map(p => count[p.name] || 0);
   const avgFull = full.reduce((a, b) => a + b, 0) / full.length;
   half.forEach((c, i) => {
@@ -213,22 +228,20 @@ function auditHalf(label, cfg, raw, key, field, y, m) {
 
 /* ---------- 손으로 고른 설정들 ---------- */
 
-const BASE = { anchor: '2026-09-02', dawnDows: [1,2,3,4,5,6], satDows: [6], doorDows: [3], praiseDows: [6] };
+const BASE = { anchor: '2026-09-02', dawnDows: [1,2,3,4,5,6], satDows: [6], backupDows: [3, 6] };
 const REAL = {
   sermon: ['김진혁','김혜성','이광현','백주은','이민희','최세영','김진혁','김혜성','박소영','이광현','백주은','이민희','최세영'],
   satSermon: ['손창민'],
-  door: ['이민희','백주은','박소영','김혜성','김진혁','이광현'],
-  praise: ['백주은','김혜성','이광현','이민희'],
+  backup: ['이민희','백주은','박소영','김혜성','김진혁','이광현'],
   holidaySermon: ['한목사','차목사'],
   usher: ['백주은','이광현','Janet Park','이민희','박소영','김혜성','김진혁']
 };
-const ONE = { sermon:['가'], satSermon:['가'], door:['가'], praise:['가'], holidaySermon:['가'], usher:['가'] };
+const ONE = { sermon:['가'], satSermon:['가'], backup:['가'], holidaySermon:['가'], usher:['가'] };
 /* (하프) 가 섞인 명단 - 시트에서 읽을 때처럼 펼쳐서 씁니다 */
 const HALF_RAW = {
   sermon: ['김진혁','김혜성(하프)','이광현','백주은','이민희(하프)','최세영','박소영'],
   satSermon: ['손창민','강목사(하프)'],
-  door: ['이민희','백주은(하프)','박소영','김혜성','김진혁','이광현'],
-  praise: ['백주은','김혜성','이광현(하프)','이민희'],
+  backup: ['이민희','백주은(하프)','박소영','김혜성','김진혁','이광현(하프)','최세영'],
   holidaySermon: ['한목사','차목사'],
   usher: ['백주은','이광현','Janet Park(하프)','이민희','박소영','김혜성','김진혁']
 };
@@ -240,7 +253,7 @@ const CASES = [
     { name:'이민희', start:'2026-11-03', end:'2026-11-03', role:R.CE_ROLE.ALL },
     { name:'김혜성', start:'2026-11-09', end:'2026-11-13', role:R.CE_ROLE.ALL },
     { name:'이광현', start:'2026-11-23', end:'2026-11-27', role:R.CE_ROLE.SERMON },
-    { name:'백주은', start:'2026-11-04', end:'2026-11-04', role:R.CE_ROLE.DOOR }]],
+    { name:'백주은', start:'2026-11-04', end:'2026-11-04', role:R.CE_ROLE.BACKUP }]],
   ['휴일여러날', BASE, REAL, [
     { name:'휴일', start:'2026-12-24', end:'2026-12-26', role:R.CE_ROLE.ALL },
     { name:'휴일', start:'2026-12-31', end:'2027-01-02', role:R.CE_ROLE.ALL },
@@ -249,16 +262,22 @@ const CASES = [
   ['휴일명단없음', BASE, Object.assign({}, REAL, { holidaySermon: [] }),
     [{ name:'휴일', start:'2026-11-11', end:'2026-11-11', role:R.CE_ROLE.ALL }]],
   ['토요명단없음', BASE, Object.assign({}, REAL, { satSermon: [] }), []],
-  ['백업명단없음', BASE, Object.assign({}, REAL, { door: [], praise: [], usher: [] }), []],
+  ['백업명단없음', BASE, Object.assign({}, REAL, { backup: [], usher: [] }), []],
   ['한명씩', BASE, ONE, []],
   ['토요일없음', Object.assign({}, BASE, { dawnDows: [1,2,3,4,5] }), REAL, []],
-  ['수목백업', Object.assign({}, BASE, { doorDows: [4], praiseDows: [2] }), REAL, []],
+  ['화목백업', Object.assign({}, BASE, { backupDows: [2, 4] }), REAL, []],
+  ['수요일만백업', Object.assign({}, BASE, { backupDows: [3] }), REAL, []],
+  ['예전설정', { anchor: '2026-09-02', dawnDows: [1,2,3,4,5,6], satDows: [6], doorDows: [3], praiseDows: [6] }, REAL, []],
+  ['토요일휴일', BASE, REAL, [
+    { name:'휴일', start:'2026-11-07', end:'2026-11-07', role:R.CE_ROLE.ALL },
+    { name:'빈칸', start:'2026-11-11', end:'2026-11-11', role:R.CE_ROLE.BACKUP },
+    { name:'김혜성', start:'2026-11-14', end:'2026-11-14', role:R.CE_ROLE.BACKUP }]],
   ['토요별도없음', Object.assign({}, BASE, { satDows: [] }), REAL, []],
   ['기준일토요일', Object.assign({}, BASE, { anchor: '2026-09-05' }), REAL, []],
   ['하프', BASE, HALF, []],
   ['하프휴가', BASE, HALF, [
     { name:'김혜성', start:'2026-10-05', end:'2026-10-16', role:R.CE_ROLE.ALL },
-    { name:'백주은', start:'2026-11-04', end:'2026-11-04', role:R.CE_ROLE.DOOR },
+    { name:'백주은', start:'2026-11-04', end:'2026-11-04', role:R.CE_ROLE.BACKUP },
     { name:'휴일', start:'2026-12-24', end:'2026-12-26', role:R.CE_ROLE.ALL }]],
   ['전원예외', BASE, { sermon:['가','나'] },
     [{ name:'가', start:'2026-11-01', end:'2026-11-30', role:R.CE_ROLE.ALL },
@@ -281,21 +300,20 @@ function randomCase(i) {
     anchor: '2026-' + String(int(1, 12)).padStart(2, '0') + '-' + String(int(1, 28)).padStart(2, '0'),
     dawnDows: dows.length ? dows : [1,2,3,4,5,6],
     satDows: rnd() < 0.8 ? [6] : [],
-    doorDows: [pick([2,3,4])], praiseDows: [pick([5,6])]
+    backupDows: rnd() < 0.7 ? [3, 6] : [1,2,3,4,5,6].filter(() => rnd() < 0.35)
   };
   const rot = {
     sermon: names(int(1, 14)),
     satSermon: rnd() < 0.3 ? [] : names(int(1, 4)),
-    door: rnd() < 0.2 ? [] : names(int(1, 8)),
-    praise: rnd() < 0.2 ? [] : names(int(1, 8)),
+    backup: rnd() < 0.2 ? [] : names(int(1, 8)),
     holidaySermon: rnd() < 0.4 ? [] : names(int(1, 3)),
     usher: rnd() < 0.2 ? [] : names(int(1, 10))
   };
   // 이름 몇 개에는 (하프) 를 붙이고, 시트에서 읽을 때처럼 펼칩니다
   for (const k in rot) rot[k] = R.ceExpandHalf(rot[k].map(n => rnd() < 0.15 ? n + '(하프)' : n));
-  const all = [].concat(rot.sermon, rot.door, rot.praise, rot.usher);
+  const all = [].concat(rot.sermon, rot.backup, rot.usher);
   const roles = [R.CE_ROLE.ALL, R.CE_ROLE.SERMON,
-    R.CE_ROLE.DOOR, R.CE_ROLE.PRAISE, R.CE_ROLE.USHER];
+    R.CE_ROLE.BACKUP, R.CE_ROLE.USHER];
   const ex = [];
   for (let k = 0; k < int(0, 8); k++) {
     const st = new Date(Date.UTC(2027, int(1, 12) - 1, int(1, 28)));
@@ -322,7 +340,7 @@ CASES.forEach(([label, cfg, rot, ex]) => {
 });
 
 console.log('\n\n(하프) 횟수');
-[['sermon', 'preacher'], ['door', 'doors'], ['praise', 'praises']].forEach(([key, field]) => {
+[['sermon', 'preacher'], ['backup', 'backups']].forEach(([key, field]) => {
   auditHalf('하프', BASE, HALF_RAW, key, field, 2028, 2);
   process.stdout.write('  ' + key);
 });

@@ -136,6 +136,21 @@ function makeSheet(name) {
       sheet.cells = moved;
       return sheet;
     },
+    deleteRow(row) {
+      const shift = m => {
+        const moved = new Map();
+        for (const [k, v] of m) {
+          const [r, c] = k.split(',').map(Number);
+          if (r === row) continue;
+          moved.set(r > row ? `${r - 1},${c}` : k, v);
+        }
+        return moved;
+      };
+      sheet.cells = shift(sheet.cells);
+      sheet.notes = shift(sheet.notes);
+      sheet.backgrounds = shift(sheet.backgrounds);
+      return sheet;
+    },
     clear() {
       sheet.cells.clear(); sheet.notes.clear(); sheet.checkboxes.clear();
       sheet.backgrounds.clear();

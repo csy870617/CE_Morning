@@ -53,7 +53,7 @@ test('이름 칸: 쉼표로 여러 명', () => {
 test('이름 칸: 괄호로 역할 지정', () => {
   const out = plain(ctx.ceParseNameCell('김집사(토요기도백업), 이집사(수요현관), 박목사(설교)'));
   assert.deepStrictEqual(out.map(e => e.role),
-    [ctx.CE_ROLE.PRAISE, ctx.CE_ROLE.DOOR, ctx.CE_ROLE.SERMON]);
+    [ctx.CE_ROLE.BACKUP, ctx.CE_ROLE.BACKUP, ctx.CE_ROLE.SERMON]);
   assert.deepStrictEqual(out.map(e => e.name), ['김집사', '이집사', '박목사']);
 });
 
@@ -89,10 +89,12 @@ test("'휴일(설교)' 은 설교 역할로 읽힌다", () => {
 });
 
 test("역할 이름에 괄호가 들어가도 읽힌다: 김집사(기도 백업(수))", () => {
+  assert.deepStrictEqual(plain(ctx.ceParseNameCell('홍길동(기도 백업)')), [{ name: '홍길동', role: ctx.CE_ROLE.BACKUP }]);
   const out = plain(ctx.ceParseNameCell('김집사(기도 백업(수)), 이집사(기도백업(토))'));
+  // 예전 이름(수·토 따로)도 이제는 모두 [기도 백업] 하나로 읽습니다
   assert.deepStrictEqual(out, [
-    { name: '김집사', role: ctx.CE_ROLE.DOOR },
-    { name: '이집사', role: ctx.CE_ROLE.PRAISE }
+    { name: '김집사', role: ctx.CE_ROLE.BACKUP },
+    { name: '이집사', role: ctx.CE_ROLE.BACKUP }
   ]);
 });
 
