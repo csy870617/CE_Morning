@@ -373,6 +373,26 @@ test('휴일 명단을 비워 두면 그 날은 빈 칸으로 남는다', () => 
   assert.strictEqual(sh.notes.get('12,4'), '휴일 — 직접 입력하세요');
 });
 
+test('요일 칸은 현관안내 칸과 같은 폭이다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceGenerateMonth(2026, 9);
+  const sh = ss.getSheetByName('2026-09');
+  const usher = sh.columnWidths.get(9);
+  assert.ok(usher > 0 && usher <= 120, '현관안내 칸 폭 ' + usher);
+  for (let c = 2; c <= 7; c++) assert.strictEqual(sh.columnWidths.get(c), usher, c + '열 폭');
+});
+
+test('달력 설명은 짧은 세 줄이다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceRenderCalendar(2026, 9);
+  const help = String(ss.getSheetByName('달력(예외자)')._get(2, 1));
+  const lines = help.split('\n');
+  assert.strictEqual(lines.length, 3, help);
+  lines.forEach(l => assert.ok(l.length <= 60, '너무 긴 줄: ' + l));
+  ['김집사(설교)', '휴일', '[휴일(설교)]', '빈칸', '빈칸(설교)'].forEach(w =>
+    assert.ok(help.indexOf(w) >= 0, w + ' 설명이 없다:\n' + help));
+});
+
 /* ---------- (하프) ---------- */
 
 test("이름 옆 '(하프)' 는 두 바퀴에 한 번만 선다", () => {
@@ -1481,6 +1501,32 @@ test('새 달은 지난달 마지막 사람 다음부터 새 명단으로 이어
   assert.strictEqual(first, nextUp,
     '11/30 이 ' + lastName + ' 였으니 12/1 은 그 다음인 ' + nextUp + ' 이어야 한다 (' +
     removed + ' 를 뺀 뒤)');
+});
+
+test('지난달 마지막 사람 바로 뒤에 새 사람을 넣으면 새 달은 그 사람부터', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceGenerateMonth(2026, 11);
+  const before = snapshot(ss, '2026-11');
+  const nov = ss.getSheetByName('2026-11');
+  let base = 3, lastName = '';
+  while (String(nov._get(base, 1)) === 'Date') {
+    for (let c = 2; c <= 7; c++) {
+      if (String(nov._get(base, c)) === '30' && base > 3) lastName = String(nov._get(base + 1, c) || '');
+    }
+    base += 4;
+  }
+  const was = fullRotations()['설교'];
+  const at = was.indexOf(lastName);
+  const list = was.slice(0, at + 1).concat(['새사람'], was.slice(at + 1));
+  setList(ss, '설교', list);
+  ctx.ceGenerateMonth(2026, 12);
+  const dec = ss.getSheetByName('2026-12');
+  let first = '';
+  for (let c = 2; c <= 7; c++) {
+    if (String(dec._get(3, c)) === '1') first = String(dec._get(4, c) || '');
+  }
+  assert.strictEqual(first, '새사람', lastName + ' 다음에 넣은 사람부터 12월이 시작해야 한다');
+  assert.strictEqual(snapshot(ss, '2026-11'), before, '11월 표는 그대로');
 });
 
 test('지난달 마지막 사람이 명단에서 빠지면 그 다음 차례가 이어받는다', () => {

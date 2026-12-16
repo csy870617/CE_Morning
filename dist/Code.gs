@@ -1205,6 +1205,13 @@ var CE_CAL = {
   COLS: 7
 };
 
+/* 달력 위 설명. 한 줄에 하나씩, 짧게. */
+var CE_CAL_HELP = [
+  '✔ 빠지는 사람 :  날짜 아래 칸에 이름     예)  홍길동 → 그날 전부,   김집사(설교) → 설교만',
+  '✔ 휴일 :  설교자를 [휴일(설교)] 명단에서 채움',
+  '✔ 빈칸 :  그날 칸을 비워 둠 (직접 입력)     빈칸(설교) 는 설교자 칸만'
+];
+
 /** 일요일 시작 7칸짜리 보통 달력. */
 function ceCalendarWeeks(year, month) {
   var first = ceMakeDate(year, month, 1);
@@ -1400,13 +1407,10 @@ function ceRenderCalendar(year, month) {
     .setValue('◀ 이 칸을 눌러 달을 고르세요. 고르는 즉시 그 달 달력이 나옵니다. 적어 두신 내용은 달마다 남습니다.')
     .setFontColor('#666666');
 
-  sh.setRowHeight(2, 34);
+  sh.setRowHeight(2, 58);
   sh.getRange(2, 1, 1, CE_CAL.COLS).merge()
-    .setValue('날짜 아래 칸에 그날 빠지는 사람 이름을 적으세요.  예)  홍길동,  김집사(설교)   — 역할을 안 적으면 그날 전부 제외\n' +
-      '휴일  이라고 적으면 그날 설교자는 [휴일(설교)] 명단에서 채웁니다.  ' +
-      '빈칸  이라고 적으면 아무도 세우지 않고 표의 그 날 칸을 비웁니다 (직접 입력).  ' +
-      '설교자만 비우려면  빈칸(설교)')
-    .setFontColor('#666666').setWrap(true);
+    .setValue(CE_CAL_HELP.join('\n'))
+    .setFontColor('#666666').setWrap(true).setVerticalAlignment('middle');
 
   var headers = [['일', '월', '화', '수', '목', '금', '토']];
   sh.getRange(CE_CAL.HEAD_ROW, 1, 1, CE_CAL.COLS).setValues(headers)
@@ -1462,7 +1466,8 @@ var CE_OUT = {
   SUB_ROW: 2,       // 블록 안에서 기도 백업 첫 줄의 자리 (base + 2)
   COLS: 6,          // 월~토
   FIRST_COL: 2,     // B열
-  USHER_COL: 9      // I열 - 현관안내(수,토). H열은 표와 떼어 놓는 빈 열입니다.
+  USHER_COL: 9,     // I열 - 현관안내(수,토). H열은 표와 떼어 놓는 빈 열입니다.
+  DAY_WIDTH: 110    // 요일 칸과 현관안내 칸의 폭 (픽셀)
 };
 
 var CE_USHER_HEADER = '현관안내(수,토)';
@@ -2319,9 +2324,10 @@ function ceWriteMonthSheet(year, month, grid, sched, cfg, rot) {
     .setFontSize(9).setFontColor('#666666');
 
   sh.setColumnWidth(1, 105);        // 줄 이름이 접히지 않을 만큼
-  for (var col2 = CE_OUT.FIRST_COL; col2 <= totalCols; col2++) sh.setColumnWidth(col2, 125);
+  // 요일 칸은 오른쪽 현관안내 칸과 같은 폭으로 (이름 하나가 넉넉히 들어갈 만큼)
+  for (var col2 = CE_OUT.FIRST_COL; col2 <= totalCols; col2++) sh.setColumnWidth(col2, CE_OUT.DAY_WIDTH);
   sh.setColumnWidth(totalCols + 1, 24);                 // H열 - 표와 떼어 놓는 빈 열
-  sh.setColumnWidth(CE_OUT.USHER_COL, 110);
+  sh.setColumnWidth(CE_OUT.USHER_COL, CE_OUT.DAY_WIDTH);
   // 열 고정은 쓰지 않습니다. 제목 줄과 맨 아래 설명 줄이 A~G로 병합되어 있어서
   // 1열만 고정하면 병합된 칸이 갈라져 구글 시트가 막습니다. 표가 7열뿐이라
   // 가로로 밀 일도 없으므로, 대신 위쪽 두 줄을 고정합니다.
@@ -2649,7 +2655,7 @@ function ceSetupRotation() {
   var guide = n + 2;
   sh.getRange(1, guide).setValue('2행부터 한 줄에 한 명씩, 설 순서대로 적으세요.')
     .setFontColor('#666666').setFontWeight('bold');
-  sh.getRange(2, guide).setValue('위에서 아래로 돌아갑니다. 중간에 이름을 끼워 넣거나 빼면 그 뒤 순서가 밀립니다.')
+  sh.getRange(2, guide).setValue('위에서 아래로 돌아갑니다. 이름을 넣거나 빼도 이미 만든 달은 그대로이고, 새로 만드는 달부터 바뀐 명단을 따릅니다.')
     .setFontColor('#666666');
   sh.getRange(3, guide).setValue('명단마다 인원 수는 서로 달라도 됩니다. 빈 칸은 알아서 건너뜁니다.')
     .setFontColor('#666666');

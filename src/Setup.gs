@@ -260,7 +260,7 @@ function ceSetupRotation() {
   var guide = n + 2;
   sh.getRange(1, guide).setValue('2행부터 한 줄에 한 명씩, 설 순서대로 적으세요.')
     .setFontColor('#666666').setFontWeight('bold');
-  sh.getRange(2, guide).setValue('위에서 아래로 돌아갑니다. 중간에 이름을 끼워 넣거나 빼면 그 뒤 순서가 밀립니다.')
+  sh.getRange(2, guide).setValue('위에서 아래로 돌아갑니다. 이름을 넣거나 빼도 이미 만든 달은 그대로이고, 새로 만드는 달부터 바뀐 명단을 따릅니다.')
     .setFontColor('#666666');
   sh.getRange(3, guide).setValue('명단마다 인원 수는 서로 달라도 됩니다. 빈 칸은 알아서 건너뜁니다.')
     .setFontColor('#666666');

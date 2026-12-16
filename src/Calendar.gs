@@ -20,6 +20,13 @@ var CE_CAL = {
   COLS: 7
 };
 
+/* 달력 위 설명. 한 줄에 하나씩, 짧게. */
+var CE_CAL_HELP = [
+  '✔ 빠지는 사람 :  날짜 아래 칸에 이름     예)  홍길동 → 그날 전부,   김집사(설교) → 설교만',
+  '✔ 휴일 :  설교자를 [휴일(설교)] 명단에서 채움',
+  '✔ 빈칸 :  그날 칸을 비워 둠 (직접 입력)     빈칸(설교) 는 설교자 칸만'
+];
+
 /** 일요일 시작 7칸짜리 보통 달력. */
 function ceCalendarWeeks(year, month) {
   var first = ceMakeDate(year, month, 1);
@@ -215,13 +222,10 @@ function ceRenderCalendar(year, month) {
     .setValue('◀ 이 칸을 눌러 달을 고르세요. 고르는 즉시 그 달 달력이 나옵니다. 적어 두신 내용은 달마다 남습니다.')
     .setFontColor('#666666');
 
-  sh.setRowHeight(2, 34);
+  sh.setRowHeight(2, 58);
   sh.getRange(2, 1, 1, CE_CAL.COLS).merge()
-    .setValue('날짜 아래 칸에 그날 빠지는 사람 이름을 적으세요.  예)  홍길동,  김집사(설교)   — 역할을 안 적으면 그날 전부 제외\n' +
-      '휴일  이라고 적으면 그날 설교자는 [휴일(설교)] 명단에서 채웁니다.  ' +
-      '빈칸  이라고 적으면 아무도 세우지 않고 표의 그 날 칸을 비웁니다 (직접 입력).  ' +
-      '설교자만 비우려면  빈칸(설교)')
-    .setFontColor('#666666').setWrap(true);
+    .setValue(CE_CAL_HELP.join('\n'))
+    .setFontColor('#666666').setWrap(true).setVerticalAlignment('middle');
 
   var headers = [['일', '월', '화', '수', '목', '금', '토']];
   sh.getRange(CE_CAL.HEAD_ROW, 1, 1, CE_CAL.COLS).setValues(headers)

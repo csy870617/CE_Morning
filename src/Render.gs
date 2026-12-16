@@ -13,7 +13,8 @@ var CE_OUT = {
   SUB_ROW: 2,       // 블록 안에서 기도 백업 첫 줄의 자리 (base + 2)
   COLS: 6,          // 월~토
   FIRST_COL: 2,     // B열
-  USHER_COL: 9      // I열 - 현관안내(수,토). H열은 표와 떼어 놓는 빈 열입니다.
+  USHER_COL: 9,     // I열 - 현관안내(수,토). H열은 표와 떼어 놓는 빈 열입니다.
+  DAY_WIDTH: 110    // 요일 칸과 현관안내 칸의 폭 (픽셀)
 };
 
 var CE_USHER_HEADER = '현관안내(수,토)';
@@ -870,9 +871,10 @@ function ceWriteMonthSheet(year, month, grid, sched, cfg, rot) {
     .setFontSize(9).setFontColor('#666666');
 
   sh.setColumnWidth(1, 105);        // 줄 이름이 접히지 않을 만큼
-  for (var col2 = CE_OUT.FIRST_COL; col2 <= totalCols; col2++) sh.setColumnWidth(col2, 125);
+  // 요일 칸은 오른쪽 현관안내 칸과 같은 폭으로 (이름 하나가 넉넉히 들어갈 만큼)
+  for (var col2 = CE_OUT.FIRST_COL; col2 <= totalCols; col2++) sh.setColumnWidth(col2, CE_OUT.DAY_WIDTH);
   sh.setColumnWidth(totalCols + 1, 24);                 // H열 - 표와 떼어 놓는 빈 열
-  sh.setColumnWidth(CE_OUT.USHER_COL, 110);
+  sh.setColumnWidth(CE_OUT.USHER_COL, CE_OUT.DAY_WIDTH);
   // 열 고정은 쓰지 않습니다. 제목 줄과 맨 아래 설명 줄이 A~G로 병합되어 있어서
   // 1열만 고정하면 병합된 칸이 갈라져 구글 시트가 막습니다. 표가 7열뿐이라
   // 가로로 밀 일도 없으므로, 대신 위쪽 두 줄을 고정합니다.

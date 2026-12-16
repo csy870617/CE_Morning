@@ -144,8 +144,10 @@ function makeSheet(name) {
     setConditionalFormatRules(rules) { sheet.conditionalRules = rules.slice(); return sheet; },
     getConditionalFormatRules: () => sheet.conditionalRules.slice(),
     clearNotes() { sheet.notes.clear(); return sheet; },
-    setColumnWidth: () => sheet,
-    setRowHeight: () => sheet,
+    columnWidths: new Map(),
+    rowHeights: new Map(),
+    setColumnWidth(c, w) { sheet.columnWidths.set(c, w); return sheet; },
+    setRowHeight(r, h) { sheet.rowHeights.set(r, h); return sheet; },
     setFrozenRows: () => sheet,
     setFrozenColumns: () => sheet,
     hideSheet() { sheet.hidden = true; return sheet; }
