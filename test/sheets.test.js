@@ -2139,6 +2139,57 @@ test('리셋한 달은 모든 명단이 맨 위 사람부터 시작한다', () =
   assert.ok(plain(out.notes).join('\n').indexOf('맨 위 사람부터 다시 시작했습니다') >= 0, plain(out.notes).join('\n'));
 });
 
+test('리셋한 달 표에는 지난달 순서자가 보이지 않는다 (날짜는 흐리게 남는다)', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceGenerateMonth(2026, 9);
+  ctx.ceGenerateMonth(2026, 10);
+  ctx.ceSetRestartMonth(2026, 11);
+  ctx.ceGenerateMonth(2026, 11);
+  const sh = ss.getSheetByName('2026-11');
+  // 11/1 이 일요일이라 첫 블록(3~6줄)은 10/26 ~ 10/31 지난달 칸뿐입니다.
+  assert.deepStrictEqual(plain([2, 3, 4, 5, 6, 7].map(c => String(sh._get(3, c)))), ['26', '27', '28', '29', '30', '31'], '날짜는 남는다');
+  for (let c = 2; c <= 7; c++) {
+    for (let r = 4; r <= 6; r++) {
+      assert.strictEqual(String(sh._get(r, c)), '', r + '줄 ' + c + '열 지난달 이름이 보인다');
+    }
+  }
+  assert.strictEqual(String(sh._get(3, 9)), '(28,31)', '현관안내 머리글 날짜는 남는다');
+  for (let r = 4; r <= 6; r++) assert.strictEqual(String(sh._get(r, 9)), '', '지난달 몫 현관안내가 보인다');
+  // 11월 칸은 그대로 채워진다
+  assert.strictEqual(String(sh._get(8, 2)), '설1');
+  // 10월 표는 그대로 이름이 있다
+  const oct = ss.getSheetByName('2026-10');
+  assert.ok(sermonsOf(oct, '2026-10').every(d => d.name), '10월 표는 그대로');
+});
+
+test('리셋한 달 첫 주가 두 달에 걸치면 지난달 날만 비운다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceGenerateMonth(2026, 9);
+  ctx.ceSetRestartMonth(2026, 10);
+  ctx.ceGenerateMonth(2026, 10);
+  const sh = ss.getSheetByName('2026-10');
+  // 첫 블록: 9/28(월) 9/29 9/30 | 10/1(목) 10/2 10/3
+  assert.deepStrictEqual(plain([2, 3, 4, 5, 6, 7].map(c => String(sh._get(3, c)))), ['28', '29', '30', '1', '2', '3']);
+  for (let c = 2; c <= 4; c++) {
+    for (let r = 4; r <= 6; r++) assert.strictEqual(String(sh._get(r, c)), '', '9월 칸 ' + r + '줄 ' + c + '열');
+  }
+  assert.strictEqual(String(sh._get(4, 5)), '설1', '10/1 은 맨 위 사람');
+  assert.ok(String(sh._get(4, 6)) && String(sh._get(4, 7)), '10월 칸은 채워진다');
+  // 그 주 기도 백업 첫날(9/30)이 9월이라 현관안내도 9월 몫 → 비운다
+  for (let r = 4; r <= 6; r++) assert.strictEqual(String(sh._get(r, 9)), '');
+  // 리셋하지 않은 다음 달은 지난달(10월) 칸 이름을 그대로 보여 준다
+  ctx.ceGenerateMonth(2026, 11);
+  ctx.ceGenerateMonth(2026, 12);
+  const dec = ss.getSheetByName('2026-12');
+  assert.strictEqual(String(dec._get(3, 2)), '30');
+  assert.ok(String(dec._get(4, 2)), '12월 표의 11/30 칸은 이름이 보인다');
+  const nov = ss.getSheetByName('2026-11');
+  let last = 3;
+  while (String(nov._get(last + 4, 1)) === 'Date') last += 4;
+  assert.strictEqual(String(nov._get(last, 2)), '30');
+  assert.strictEqual(String(dec._get(4, 2)), String(nov._get(last + 1, 2)), '11/30 은 두 표에서 같은 이름');
+});
+
 test('리셋한 달 다음 달은 리셋한 달에 이어서 돈다', () => {
   const { ctx, ss } = prepared(fullRotations());
   ctx.ceGenerateMonth(2026, 9);

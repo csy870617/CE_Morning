@@ -2180,6 +2180,14 @@ function ceNeighbourCells(year, month, grid) {
   return { mine: mine, months: found };
 }
 
+/**
+ * 리셋한 달([처음부터 시작하는 달]) 시트에서 그 칸이 지난달 날짜인지.
+ * 그 달은 순번을 맨 위부터 새로 시작하므로, 첫 주에 섞인 지난달 순서자는 보이지 않게 합니다.
+ */
+function ceHidePrevMonth(cfg, mine, iso) {
+  return !!(cfg && cfg.restartYm && cfg.restartYm === mine && String(iso).slice(0, 7) < mine);
+}
+
 /** 그 칸을 이웃 달 시트에서 읽어 올 수 있으면 돌려줍니다. */
 function ceBorrowedCell(nb, iso) {
   var ym = iso.slice(0, 7);
@@ -2278,11 +2286,19 @@ function ceWriteUsherBlock(sh, base, week, sched, cfg, borrowed) {
 function ceNamesInMonth(grid, sched, cfg) {
   var seen = {};
   var out = [];
+  // 이 표의 달 (리셋한 달이면 지난달 칸은 표에 안 보이므로 목록에서도 뺍니다)
+  var mine = '';
+  for (var mw = 0; mw < grid.weeks.length && !mine; mw++) {
+    for (var mc = 0; mc < grid.weeks[mw].length; mc++) {
+      if (grid.weeks[mw][mc].inMonth) { mine = grid.weeks[mw][mc].iso.slice(0, 7); break; }
+    }
+  }
   for (var w = 0; w < grid.weeks.length; w++) {
     for (var c = 0; c < CE_OUT.COLS; c++) {
       var cell = grid.weeks[w][c];
       var a = sched.byIso[cell.iso];
       if (!a) continue;
+      if (ceHidePrevMonth(cfg, mine, cell.iso)) continue;
       var names = [a.preacher]
         .concat(ceSpecialSlot(cell.dow, a, cfg).names)
         .concat(a.ushers || []);
@@ -2448,8 +2464,11 @@ function ceWriteMonthSheet(year, month, grid, sched, cfg, rot) {
       };
       var borrowed = ceBorrowedCell(nb, cell.iso);
       var subNames = borrowed ? borrowed.subs : ceSpecialSlot(cell.dow, a, cfg).names;
+      // 리셋한 달은 지난달 순서자를 보이지 않게 합니다 (날짜만 흐리게 남깁니다).
+      var hidden = ceHidePrevMonth(cfg, nb.mine, cell.iso);
+      if (hidden) subNames = [];
       dates.push(cell.day);
-      preachers.push(borrowed ? borrowed.preacher : (a.preacher || ''));
+      preachers.push(hidden ? '' : (borrowed ? borrowed.preacher : (a.preacher || '')));
       subs[0].push(subNames[0] || '');
       subs[1].push(subNames[1] || '');
     }
@@ -2473,6 +2492,8 @@ function ceWriteMonthSheet(year, month, grid, sched, cfg, rot) {
     var weekOwner = ceUsherOwnerMonth(week, cfg);
     var fromNb = (weekOwner !== nb.mine && nb.months[weekOwner])
       ? nb.months[weekOwner].ushers[week[0].iso] : null;
+    // 리셋한 달: 지난달 몫인 주의 현관안내도 비웁니다.
+    if (ceHidePrevMonth(cfg, nb.mine, weekOwner + '-01')) fromNb = [];
     ceWriteUsherBlock(sh, base, week, sched, cfg, fromNb);
     sh.getRange(base, CE_OUT.FIRST_COL, CE_OUT.BLOCK_ROWS, CE_OUT.COLS).setHorizontalAlignment('center');
 
@@ -2485,6 +2506,7 @@ function ceWriteMonthSheet(year, month, grid, sched, cfg, rot) {
       }
       // 이웃 달에서 빌려 온 칸은 그 달 시트가 주인이므로 표시를 덧대지 않습니다.
       if (ceBorrowedCell(nb, cellInfo.iso)) continue;
+      if (ceHidePrevMonth(cfg, nb.mine, cellInfo.iso)) continue;
       var info = sched.byIso[cellInfo.iso];
       if (!info) continue;
 
@@ -2661,7 +2683,7 @@ var CE_RULES = [
   ['빈칸', '달력에 [빈칸] 이라고 적은 날은 아무도 세우지 않고 칸을 비워 둡니다 (직접 입력).'],
   ['표 색깔', '회색 = 앞뒤 달 날짜,  연한 빨강 = 휴일·빈칸,  진한 빨강 = 채우지 못한 칸 (메모에 이유).'],
   ['다시 만들 때', '같은 달을 다시 만들면 손으로 고친 칸은 덮어씁니다. 이미 나눠 드린 달은 되도록 다시 만들지 마세요.'],
-  ['리셋', '메뉴 [로테이션 처음부터 다시 시작] 으로 고른 달은 모든 명단이 맨 위 사람부터 다시 돕니다. 그 달 배정표를 만들 때 적용됩니다.']
+  ['리셋', '메뉴 [로테이션 처음부터 다시 시작] 으로 고른 달은 모든 명단이 맨 위 사람부터 다시 돕니다. 그 달 배정표를 만들 때 적용되고, 그 달 표 첫 주에 섞인 지난달 날짜 칸은 이름 없이 비워 둡니다.']
 ];
 
 /** 규칙 안내를 그립니다. 이미 최신이면 아무것도 하지 않고 false 를 돌려줍니다. */
