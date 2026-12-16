@@ -568,6 +568,26 @@ function ceBackupDows(cfg) {
 }
 
 /**
+ * 리셋한 달 1일이 주 중간이라, 그 주 기도 백업 날이 지난달과 리셋한 달에 나뉘면 그 주 월요일을 돌려줍니다.
+ * 아니면 ''.  예) 10/1(목) 리셋: 수 9/30 은 9월 몫 그대로, 토 10/3 부터는 리셋한 달이 맨 위부터 세웁니다.
+ * 이 주는 기도 백업·현관안내를 1일 앞뒤로 따로 뽑습니다.
+ */
+function ceRestartSplitWeek(cfg) {
+  if (!cfg || !cfg.restartYm) return '';
+  var first = cfg.restartYm + '-01';
+  var wk = ceWeekStart(first);
+  var dows = ceBackupDows(cfg);
+  var before = false;
+  var after = false;
+  for (var i = 0; i < dows.length; i++) {
+    var iso = ceIso(ceAddDays(ceParseIso(wk), dows[i] - 1));
+    if (iso < first) before = true;
+    else after = true;
+  }
+  return before && after ? wk : '';
+}
+
+/**
  * 기준일(anchor)부터 endIso 까지 하루도 빠짐없이 걸어가며 배정합니다.
  * 저장된 포인터를 쓰지 않으므로 몇 번을 다시 돌려도 결과가 같습니다.
  *
@@ -613,6 +633,9 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr, opts) {
   var backupDays = [];
   var usherWeeks = [];
   var backupWeek = {};                   // 주 시작(월) -> 그 주 기도 백업 두 사람
+  // 리셋한 달 1일이 주 중간이면 그 주는 1일부터 따로 뽑습니다 (ceRestartSplitWeek).
+  var splitWeek = ceRestartSplitWeek(cfg);
+  var splitFrom = splitWeek ? cfg.restartYm + '-01' : '';
 
   // 명단마다 자기 순번을 따로 갖습니다.
   var ptr = {
@@ -777,25 +800,38 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr, opts) {
 
     if (backupDows.indexOf(dow) >= 0) {
       var bWeek = ceWeekStart(iso);
-      if (!backupWeek[bWeek]) {
+      // 리셋한 달 1일이 주 중간이면, 1일부터의 날은 그 주라도 따로 두 사람을 새로 뽑습니다.
+      var splitPart = !!(splitWeek && bWeek === splitWeek && iso >= splitFrom);
+      var bKey = splitPart ? bWeek + '@' : bWeek;
+      var newPart = !backupWeek[bKey];
+      if (newPart) {
         // 그 주 첫 기도 백업 날이 이미 지났으면 그 주 두 사람은 지금 표 그대로 둡니다.
         if (locked && fixedHas('backup', bWeek)) {
-          backupWeek[bWeek] = (fx.backup[bWeek] || []).slice();
-          lockedWeek[bWeek] = true;
+          backupWeek[bKey] = (fx.backup[bWeek] || []).slice();
+          lockedWeek[bKey] = true;
         } else {
-          backupWeek[bWeek] = pickBackupWeek(iso);
+          backupWeek[bKey] = pickBackupWeek(iso);
         }
       }
       var blankBackup = ceIsBlank(iso, CE_ROLE.BACKUP, ex);
       var offBackup = blankBackup || ceIsHoliday(iso, CE_ROLE.BACKUP, ex);
-      var backupNames = offBackup ? [] : backupWeek[bWeek].slice();
+      var backupNames = offBackup ? [] : backupWeek[bKey].slice();
       backupDays.push({
         iso: iso, dow: dow,
         backups: backupNames, backup: backupNames.join(CE_NAME_JOIN),
         offBackup: offBackup, blankBackup: blankBackup,
-        locked: !!lockedWeek[bWeek],
-        gapBackup: !lockedWeek[bWeek] && !offBackup && has('backup') && backupNames.length < CE_SPECIAL_PER_DAY
+        split: splitPart,
+        locked: !!lockedWeek[bKey],
+        gapBackup: !lockedWeek[bKey] && !offBackup && has('backup') && backupNames.length < CE_SPECIAL_PER_DAY
       });
+      if (splitPart && newPart) {
+        // 그 주 현관안내도 1일부터의 날을 맡을 두 사람을 리셋한 달 순번으로 따로 세웁니다.
+        usherWeeks.push({
+          iso: iso, dow: dow, ushers: [], split: true,
+          offUsher: ceIsHolidayForRoleOnly(iso, CE_ROLE.USHER, ex),
+          gapUsher: false
+        });
+      }
     }
 
     if (dow === usherDow) {
@@ -816,18 +852,9 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr, opts) {
      이미 선 사람은 세울 수 없습니다. 토요일이 수요일보다 뒤에 오기 때문에
      그 주 배정이 다 끝난 지금 뽑습니다. 현관안내 순번은 주 단위로만 돌아가므로
      나중에 뽑아도 결과는 늘 같습니다. */
-  var busyInWeek = {};
-  function markBusy(iso2, name) {
-    if (!name) return;
-    var wk = ceWeekStart(iso2);
-    if (!busyInWeek[wk]) busyInWeek[wk] = [];
-    if (busyInWeek[wk].indexOf(name) < 0) busyInWeek[wk].push(name);
-  }
+  var busyOnDay = {};                    // 날짜 -> 그날 기도 백업
   var bi;
-  function markAll(iso2, names) {
-    for (var q = 0; q < names.length; q++) markBusy(iso2, names[q]);
-  }
-  for (bi = 0; bi < backupDays.length; bi++) markAll(backupDays[bi].iso, backupDays[bi].backups);
+  for (bi = 0; bi < backupDays.length; bi++) busyOnDay[backupDays[bi].iso] = backupDays[bi].backups;
 
   var usherMonth = '';
   for (bi = 0; bi < usherWeeks.length; bi++) {
@@ -855,14 +882,25 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr, opts) {
       uw.locked = true;
       continue;
     }
-    uw.busy = busyInWeek[ceWeekStart(uw.iso)] || [];
     // 현관안내는 그 주 수요일·토요일(기도 백업 요일)을 함께 맡으므로,
     // 그중 하루라도 빠지는 사람은 그 주를 건너뜁니다 (차례는 다음 바퀴에 돌아옵니다).
-    var uwStart = ceParseIso(ceWeekStart(uw.iso));
+    // 리셋으로 나뉜 주는 1일 앞 날과 1일부터의 날을 따로 맡습니다.
+    var uwWeek = ceWeekStart(uw.iso);
+    var uwStart = ceParseIso(uwWeek);
     var uwDays = [];
     for (var ud = 0; ud < backupDows.length; ud++) {
       var udIso = ceIso(ceAddDays(uwStart, backupDows[ud] - 1));
-      if (udIso >= uw.iso) uwDays.push(udIso);
+      if (udIso < uw.iso) continue;
+      if (splitWeek && uwWeek === splitWeek && !uw.split && udIso >= splitFrom) continue;
+      uwDays.push(udIso);
+    }
+    // 그 날들 기도 백업으로 선 사람은 현관안내로 세우지 않습니다.
+    uw.busy = [];
+    for (var ub = 0; ub < uwDays.length; ub++) {
+      var onDay = busyOnDay[uwDays[ub]] || [];
+      for (var un = 0; un < onDay.length; un++) {
+        if (onDay[un] && uw.busy.indexOf(onDay[un]) < 0) uw.busy.push(onDay[un]);
+      }
     }
     uw.ushers = uw.offUsher ? [] : takeMany('usher', uwDays, CE_ROLE.USHER, CE_USHER_PER_WEEK, uw.busy);
     uw.gapUsher = !uw.offUsher && has('usher') && uw.ushers.length < CE_USHER_PER_WEEK;
@@ -999,6 +1037,7 @@ if (typeof module !== 'undefined') {
     ceNextDaySwap: ceNextDaySwap,
     ceNextDayCheck: ceNextDayCheck,
     ceWeekStart: ceWeekStart,
+    ceRestartSplitWeek: ceRestartSplitWeek,
     ceDayGap: ceDayGap,
     CE_USHER_PER_WEEK: CE_USHER_PER_WEEK,
     CE_SPECIAL_PER_DAY: CE_SPECIAL_PER_DAY,
@@ -2058,7 +2097,7 @@ function ceGenerateMonthInner(year, month, opts) {
       .concat(ceSwapSummaryNotes(sched, grid))
       .concat(ceHalfNotes(rot))
       .concat(cePastMonthNotes(year, month))
-      .concat(ceRestartNotes(year, month, cfg))
+      .concat(ceRestartNotes(year, month, cfg, sched, nb))
   };
 }
 
@@ -2165,6 +2204,8 @@ function ceChangedCells(ym, grid, sched, cfg, old, todayIso) {
   for (var w = 0; w < grid.weeks.length; w++) {
     var week = grid.weeks[w];
     var owner = ceUsherOwnerMonth(week, cfg);
+    var splitFrom = ceSplitWeekFrom(cfg, ym, week[0].iso);
+    if (splitFrom) owner = ym;          // 리셋으로 나뉜 주: 1일부터의 날은 이 표 몫
     for (var c = 0; c < CE_OUT.COLS; c++) {
       var cell = week[c];
       var a = sched.byIso[cell.iso];
@@ -2185,7 +2226,11 @@ function ceChangedCells(ym, grid, sched, cfg, old, todayIso) {
     if (owner !== ym) continue;
     var first = ceBackupDows(cfg)[0];
     for (var k = 0; k < week.length; k++) {
-      if (week[k].dow !== first) continue;
+      if (splitFrom) {
+        // 나뉜 주의 현관안내는 1일 뒤 첫 기도 백업 날에 잡혀 있습니다.
+        if (week[k].iso < splitFrom || ceBackupDows(cfg).indexOf(week[k].dow) < 0) continue;
+        if (k > 0 && week[k - 1].iso >= splitFrom && ceBackupDows(cfg).indexOf(week[k - 1].dow) >= 0) continue;
+      } else if (week[k].dow !== first) continue;
       var info = sched.byIso[week[k].iso] || {};
       var was = (old.ushers[week[0].iso] || []).join(', ');
       var now = (info.ushers || []).join(', ');
@@ -2264,13 +2309,50 @@ function ceCalendarStateNotes() {
   return [];
 }
 
+/**
+ * 리셋한 달 1일이 주 중간이면, 그 주 1일부터의 기도 백업·현관안내도 새로 세웠다고 알려 줍니다.
+ * 지난달 표가 리셋 전에 만들어져 그 날 칸 이름이 다르면, 지난달 표도 다시 만들라고 덧붙입니다.
+ */
+function ceSplitWeekNotes(ym, cfg, sched, nb) {
+  var wk = ceRestartSplitWeek(cfg);
+  if (!wk || !sched) return [];
+  var from = ym + '-01';
+  var days = [];
+  var prevDays = [];
+  var mismatch = false;
+  var prevYm = '';
+  var dows = ceBackupDows(cfg);
+  for (var i = 0; i < dows.length; i++) {
+    var iso = ceIso(ceAddDays(ceParseIso(wk), dows[i] - 1));
+    if (iso < from) {
+      prevYm = iso.slice(0, 7);
+      prevDays.push(ceShortDay(iso) + '(' + CE_DOW_NAMES[dows[i]] + ')');
+      continue;
+    }
+    days.push(ceShortDay(iso) + '(' + CE_DOW_NAMES[dows[i]] + ')');
+    var prev = nb && nb.months && prevYm ? nb.months[prevYm] : null;
+    var mine = (sched.byIso[iso] && sched.byIso[iso].backups) || [];
+    var theirs = prev && prev.days[iso] ? prev.days[iso].subs || [] : null;
+    if (theirs && theirs.join(',') !== mine.join(',')) mismatch = true;
+  }
+  if (!days.length) return [];
+  var line = days.join(', ') + ' 기도 백업과 현관안내도 맨 위부터 새로 세웠습니다 (' +
+    prevDays.join(', ') + ' 은 [' + prevYm + '] 표 그대로).';
+  if (mismatch) {
+    line += ' [' + prevYm + '] 표의 ' + days.join(', ') + ' 칸에는 예전 이름이 남아 있으니, 맞추려면 [' +
+      prevYm + '] 도 다시 만들어 주세요.';
+  }
+  return [line];
+}
+
 /** 리셋한 달이면 맨 위부터 시작했다고 알려 줍니다. */
-function ceRestartNotes(year, month, cfg) {
+function ceRestartNotes(year, month, cfg, sched, nb) {
   var ym = ceFormatYearMonth(year, month);
   if (!cfg.restartYm) return [];
   if (ym === cfg.restartYm) {
-    return ['이 달은 [' + CE_RESTART_KEY + '] 이라 모든 명단을 맨 위 사람부터 다시 시작했습니다. ' +
+    var out = ['이 달은 [' + CE_RESTART_KEY + '] 이라 모든 명단을 맨 위 사람부터 다시 시작했습니다. ' +
       '다음 달부터는 이 달에 이어서 돕니다.'];
+    return out.concat(ceSplitWeekNotes(ym, cfg, sched, nb));
   }
   if (ym < cfg.restartYm) {
     return ['[' + CE_RESTART_KEY + '] 이 ' + cfg.restartYm + ' 입니다. 이 달은 그보다 앞이라 리셋과 상관없이 지난달에 이어서 배정했습니다.'];
@@ -2518,13 +2600,24 @@ function ceBackupWeeks(sched) {
   var list = sched.backupDays || [];
   for (var i = 0; i < list.length; i++) {
     var wk = ceWeekStart(list[i].iso);
-    if (at[wk] === undefined) {
-      at[wk] = out.length;
-      out.push({ week: wk, owner: list[i].iso.slice(0, 7), days: [] });
+    // 리셋한 달 1일이 주 중간이면 1일부터의 날은 따로 묶어 리셋한 달 몫으로 둡니다.
+    var key = list[i].split ? wk + '@' : wk;
+    if (at[key] === undefined) {
+      at[key] = out.length;
+      out.push({ week: wk, owner: list[i].iso.slice(0, 7), split: !!list[i].split, days: [] });
     }
-    out[at[wk]].days.push(list[i]);
+    out[at[key]].days.push(list[i]);
   }
   return out;
+}
+
+/**
+ * 이 표(ym)가 리셋한 달이고 이 주가 1일 앞뒤로 나뉜 주이면, 이 표가 맡는 첫날('YYYY-MM-01')을 돌려줍니다.
+ * 그 주는 지난달 날은 비우고, 1일부터의 기도 백업·현관안내는 이 표가 정한 대로 씁니다.
+ */
+function ceSplitWeekFrom(cfg, ym, weekStartIso) {
+  if (!cfg || cfg.restartYm !== ym) return '';
+  return ceRestartSplitWeek(cfg) === weekStartIso ? ym + '-01' : '';
 }
 
 /** 계산한 배정을 시트에서 읽은 것과 같은 모양으로 바꿉니다. (비교용) */
@@ -2935,14 +3028,17 @@ function ceUsherOwnerMonth(week, cfg) {
   return week[0].iso.slice(0, 7);
 }
 
-function ceWriteUsherBlock(sh, base, week, sched, cfg, borrowed) {
+function ceWriteUsherBlock(sh, base, week, sched, cfg, borrowed, fromIso, beforeIso) {
   // 머리글에는 그 주 기도 백업 날짜를 적습니다. 예) 수·토면 (7,10)
+  // fromIso 가 있으면(리셋으로 나뉜 주) 그날부터의 날만 적고, 현관안내도 그날 것을 씁니다.
   var backupDows = ceBackupDows(cfg);
   var wed = null;              // 그 주 첫 기도 백업 날 (현관안내도 이 날 기준)
   var days = [];
   for (var c = 0; c < CE_OUT.COLS; c++) {
     var cell = week[c];
     if (backupDows.indexOf(cell.dow) < 0) continue;
+    if (fromIso && cell.iso < fromIso) continue;
+    if (beforeIso && cell.iso >= beforeIso) continue;   // 리셋한 달 몫인 날은 머리글에서 뺍니다
     if (!wed) wed = cell;
     days.push(cell.day);
   }
@@ -3155,6 +3251,9 @@ function ceWriteMonthSheet(year, month, grid, sched, cfg, rot, nbIn) {
     // 기도 백업과 현관안내는 주 단위라, 그 주 첫 기도 백업 날(보통 수요일)이 든 달이 주인입니다.
     // (11/30 월요일에 시작해도 수요일이 12/2 이면 12월 몫입니다.)
     var weekOwner = ceUsherOwnerMonth(week, cfg);
+    // 리셋한 달 1일이 주 중간이면, 그 주 1일부터의 날은 이 표가 맨 위부터 새로 세운 사람을 씁니다.
+    var splitFrom = ceSplitWeekFrom(cfg, nb.mine, week[0].iso);
+    if (splitFrom) weekOwner = nb.mine;
     var ownerCells = weekOwner !== nb.mine ? (nb.months[weekOwner] || null) : null;
     var ownerPair = ownerCells ? ceOwnerBackupPair(ownerCells, week, cfg, weekOwner) : null;
     // 리셋한 달: 지난달 몫인 주는 기도 백업·현관안내 모두 비웁니다.
@@ -3207,7 +3306,10 @@ function ceWriteMonthSheet(year, month, grid, sched, cfg, rot, nbIn) {
     // 현관안내도 그 주 주인 달 시트가 있으면 거기서 읽어 씁니다.
     var fromNb = ownerCells ? ownerCells.ushers[week[0].iso] : null;
     if (hideWeek) fromNb = [];
-    ceWriteUsherBlock(sh, base, week, sched, cfg, fromNb);
+    // 리셋한 달 바로 앞 달 표: 나뉜 주의 현관안내는 1일 앞 날만 맡습니다.
+    var usherBefore = (!splitFrom && cfg.restartYm && cfg.restartYm > nb.mine &&
+      ceRestartSplitWeek(cfg) === week[0].iso) ? cfg.restartYm + '-01' : '';
+    ceWriteUsherBlock(sh, base, week, sched, cfg, fromNb, splitFrom, usherBefore);
     sh.getRange(base, CE_OUT.FIRST_COL, CE_OUT.BLOCK_ROWS, CE_OUT.COLS).setHorizontalAlignment('center');
 
     // 이번 달이 아닌 칸은 흐리게 (앞뒤 달 시트와 이름은 서로 같습니다)
@@ -3398,7 +3500,7 @@ var CE_RULES = [
   ['빈칸', '달력에 [빈칸] 이라고 적은 날은 아무도 세우지 않고 칸을 비워 둡니다 (직접 입력).'],
   ['표 색깔', '회색 = 앞뒤 달 날짜,  연한 빨강 = 휴일·빈칸,  진한 빨강 = 채우지 못한 칸 (메모에 이유).'],
   ['다시 만들 때', '이미 있는 달을 다시 만들면 오늘까지의 날짜는 표에 적힌 그대로 두고 그 다음 날부터 이어서 배정합니다. 오늘 뒤 날짜에서 이름이 바뀌는 칸(손으로 고친 칸 등)은 먼저 보여 드리고 묻습니다.'],
-  ['리셋', '메뉴 [로테이션 처음부터 다시 시작] 으로 고른 달은 모든 명단이 맨 위 사람부터 다시 돕니다. 그 달 배정표를 만들 때 적용되고, 그 달 표 첫 주에 섞인 지난달 날짜 칸과 지난달 몫 주의 기도 백업·현관안내는 이름 없이 비워 둡니다.']
+  ['리셋', '메뉴 [로테이션 처음부터 다시 시작] 으로 고른 달은 모든 명단이 맨 위 사람부터 다시 돕니다. 그 달 배정표를 만들 때 적용되고, 그 달 표 첫 주에 섞인 지난달 날짜 칸은 이름 없이 비워 둡니다. 1일이 목·금·토요일이면 1일부터의 토요일 기도 백업·현관안내도 맨 위부터 채웁니다.']
 ];
 
 /** 규칙 안내를 그립니다. 이미 최신이면 아무것도 하지 않고 false 를 돌려줍니다. */

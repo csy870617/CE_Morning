@@ -564,6 +564,26 @@ function ceBackupDows(cfg) {
 }
 
 /**
+ * 리셋한 달 1일이 주 중간이라, 그 주 기도 백업 날이 지난달과 리셋한 달에 나뉘면 그 주 월요일을 돌려줍니다.
+ * 아니면 ''.  예) 10/1(목) 리셋: 수 9/30 은 9월 몫 그대로, 토 10/3 부터는 리셋한 달이 맨 위부터 세웁니다.
+ * 이 주는 기도 백업·현관안내를 1일 앞뒤로 따로 뽑습니다.
+ */
+function ceRestartSplitWeek(cfg) {
+  if (!cfg || !cfg.restartYm) return '';
+  var first = cfg.restartYm + '-01';
+  var wk = ceWeekStart(first);
+  var dows = ceBackupDows(cfg);
+  var before = false;
+  var after = false;
+  for (var i = 0; i < dows.length; i++) {
+    var iso = ceIso(ceAddDays(ceParseIso(wk), dows[i] - 1));
+    if (iso < first) before = true;
+    else after = true;
+  }
+  return before && after ? wk : '';
+}
+
+/**
  * 기준일(anchor)부터 endIso 까지 하루도 빠짐없이 걸어가며 배정합니다.
  * 저장된 포인터를 쓰지 않으므로 몇 번을 다시 돌려도 결과가 같습니다.
  *
@@ -609,6 +629,9 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr, opts) {
   var backupDays = [];
   var usherWeeks = [];
   var backupWeek = {};                   // 주 시작(월) -> 그 주 기도 백업 두 사람
+  // 리셋한 달 1일이 주 중간이면 그 주는 1일부터 따로 뽑습니다 (ceRestartSplitWeek).
+  var splitWeek = ceRestartSplitWeek(cfg);
+  var splitFrom = splitWeek ? cfg.restartYm + '-01' : '';
 
   // 명단마다 자기 순번을 따로 갖습니다.
   var ptr = {
@@ -773,25 +796,38 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr, opts) {
 
     if (backupDows.indexOf(dow) >= 0) {
       var bWeek = ceWeekStart(iso);
-      if (!backupWeek[bWeek]) {
+      // 리셋한 달 1일이 주 중간이면, 1일부터의 날은 그 주라도 따로 두 사람을 새로 뽑습니다.
+      var splitPart = !!(splitWeek && bWeek === splitWeek && iso >= splitFrom);
+      var bKey = splitPart ? bWeek + '@' : bWeek;
+      var newPart = !backupWeek[bKey];
+      if (newPart) {
         // 그 주 첫 기도 백업 날이 이미 지났으면 그 주 두 사람은 지금 표 그대로 둡니다.
         if (locked && fixedHas('backup', bWeek)) {
-          backupWeek[bWeek] = (fx.backup[bWeek] || []).slice();
-          lockedWeek[bWeek] = true;
+          backupWeek[bKey] = (fx.backup[bWeek] || []).slice();
+          lockedWeek[bKey] = true;
         } else {
-          backupWeek[bWeek] = pickBackupWeek(iso);
+          backupWeek[bKey] = pickBackupWeek(iso);
         }
       }
       var blankBackup = ceIsBlank(iso, CE_ROLE.BACKUP, ex);
       var offBackup = blankBackup || ceIsHoliday(iso, CE_ROLE.BACKUP, ex);
-      var backupNames = offBackup ? [] : backupWeek[bWeek].slice();
+      var backupNames = offBackup ? [] : backupWeek[bKey].slice();
       backupDays.push({
         iso: iso, dow: dow,
         backups: backupNames, backup: backupNames.join(CE_NAME_JOIN),
         offBackup: offBackup, blankBackup: blankBackup,
-        locked: !!lockedWeek[bWeek],
-        gapBackup: !lockedWeek[bWeek] && !offBackup && has('backup') && backupNames.length < CE_SPECIAL_PER_DAY
+        split: splitPart,
+        locked: !!lockedWeek[bKey],
+        gapBackup: !lockedWeek[bKey] && !offBackup && has('backup') && backupNames.length < CE_SPECIAL_PER_DAY
       });
+      if (splitPart && newPart) {
+        // 그 주 현관안내도 1일부터의 날을 맡을 두 사람을 리셋한 달 순번으로 따로 세웁니다.
+        usherWeeks.push({
+          iso: iso, dow: dow, ushers: [], split: true,
+          offUsher: ceIsHolidayForRoleOnly(iso, CE_ROLE.USHER, ex),
+          gapUsher: false
+        });
+      }
     }
 
     if (dow === usherDow) {
@@ -812,18 +848,9 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr, opts) {
      이미 선 사람은 세울 수 없습니다. 토요일이 수요일보다 뒤에 오기 때문에
      그 주 배정이 다 끝난 지금 뽑습니다. 현관안내 순번은 주 단위로만 돌아가므로
      나중에 뽑아도 결과는 늘 같습니다. */
-  var busyInWeek = {};
-  function markBusy(iso2, name) {
-    if (!name) return;
-    var wk = ceWeekStart(iso2);
-    if (!busyInWeek[wk]) busyInWeek[wk] = [];
-    if (busyInWeek[wk].indexOf(name) < 0) busyInWeek[wk].push(name);
-  }
+  var busyOnDay = {};                    // 날짜 -> 그날 기도 백업
   var bi;
-  function markAll(iso2, names) {
-    for (var q = 0; q < names.length; q++) markBusy(iso2, names[q]);
-  }
-  for (bi = 0; bi < backupDays.length; bi++) markAll(backupDays[bi].iso, backupDays[bi].backups);
+  for (bi = 0; bi < backupDays.length; bi++) busyOnDay[backupDays[bi].iso] = backupDays[bi].backups;
 
   var usherMonth = '';
   for (bi = 0; bi < usherWeeks.length; bi++) {
@@ -851,14 +878,25 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr, opts) {
       uw.locked = true;
       continue;
     }
-    uw.busy = busyInWeek[ceWeekStart(uw.iso)] || [];
     // 현관안내는 그 주 수요일·토요일(기도 백업 요일)을 함께 맡으므로,
     // 그중 하루라도 빠지는 사람은 그 주를 건너뜁니다 (차례는 다음 바퀴에 돌아옵니다).
-    var uwStart = ceParseIso(ceWeekStart(uw.iso));
+    // 리셋으로 나뉜 주는 1일 앞 날과 1일부터의 날을 따로 맡습니다.
+    var uwWeek = ceWeekStart(uw.iso);
+    var uwStart = ceParseIso(uwWeek);
     var uwDays = [];
     for (var ud = 0; ud < backupDows.length; ud++) {
       var udIso = ceIso(ceAddDays(uwStart, backupDows[ud] - 1));
-      if (udIso >= uw.iso) uwDays.push(udIso);
+      if (udIso < uw.iso) continue;
+      if (splitWeek && uwWeek === splitWeek && !uw.split && udIso >= splitFrom) continue;
+      uwDays.push(udIso);
+    }
+    // 그 날들 기도 백업으로 선 사람은 현관안내로 세우지 않습니다.
+    uw.busy = [];
+    for (var ub = 0; ub < uwDays.length; ub++) {
+      var onDay = busyOnDay[uwDays[ub]] || [];
+      for (var un = 0; un < onDay.length; un++) {
+        if (onDay[un] && uw.busy.indexOf(onDay[un]) < 0) uw.busy.push(onDay[un]);
+      }
     }
     uw.ushers = uw.offUsher ? [] : takeMany('usher', uwDays, CE_ROLE.USHER, CE_USHER_PER_WEEK, uw.busy);
     uw.gapUsher = !uw.offUsher && has('usher') && uw.ushers.length < CE_USHER_PER_WEEK;
@@ -995,6 +1033,7 @@ if (typeof module !== 'undefined') {
     ceNextDaySwap: ceNextDaySwap,
     ceNextDayCheck: ceNextDayCheck,
     ceWeekStart: ceWeekStart,
+    ceRestartSplitWeek: ceRestartSplitWeek,
     ceDayGap: ceDayGap,
     CE_USHER_PER_WEEK: CE_USHER_PER_WEEK,
     CE_SPECIAL_PER_DAY: CE_SPECIAL_PER_DAY,

@@ -1170,4 +1170,30 @@ test('엔진: 고정한 날은 적힌 이름 그대로, 그 다음 날부터 주
   assert.deepStrictEqual(s.byIso['2026-09-09'].ushers, ['u1', 'u2']);
 });
 
+test('리셋한 달 1일이 주 중간이면 그 주를 1일 앞뒤로 나눈다', () => {
+  const c = Object.assign({}, CFG, { backupDows: [3, 6] });
+  assert.strictEqual(R.ceRestartSplitWeek(Object.assign({}, c, { restartYm: '2026-10' })), '2026-09-28', '10/1 목요일');
+  assert.strictEqual(R.ceRestartSplitWeek(Object.assign({}, c, { restartYm: '2026-08' })), '2026-07-27', '8/1 토요일');
+  assert.strictEqual(R.ceRestartSplitWeek(Object.assign({}, c, { restartYm: '2026-07' })), '', '7/1 수요일 - 그 주가 통째로 7월');
+  assert.strictEqual(R.ceRestartSplitWeek(Object.assign({}, c, { restartYm: '2026-11' })), '', '11/1 일요일');
+  assert.strictEqual(R.ceRestartSplitWeek(Object.assign({}, c, { restartYm: '2026-12' })), '', '12/1 화요일');
+  assert.strictEqual(R.ceRestartSplitWeek(c), '', '리셋 안 함');
+});
+
+test('엔진: 리셋한 달 1일부터의 기도 백업·현관안내는 그 주라도 맨 위부터 새로 뽑는다', () => {
+  const c = Object.assign({}, CFG, { backupDows: [3, 6], restartYm: '2026-10' });
+  const rot = { sermon: ['가', '나', '다'], backup: ['A', 'B', 'C', 'D', 'E'], usher: ['A', 'u2', 'B', 'u4', 'u5'] };
+  const top = { sermon: 0, satSermon: 0, backup: 0, holidaySermon: 0, usher: 0 };
+  const s = R.ceBuildSchedule(c, rot, [], '2026-10-10', { '2026-10': top });
+  const sep30 = s.byIso['2026-09-30'].backups;
+  assert.strictEqual(sep30.length, 2);
+  assert.notDeepStrictEqual(sep30, ['A', 'B'], '전제: 9/30 은 9월 차례 그대로');
+  assert.deepStrictEqual(s.byIso['2026-10-03'].backups, ['A', 'B'], '10/3 은 맨 위부터');
+  assert.deepStrictEqual(s.byIso['2026-10-07'].backups, ['C', 'D'], '다음 주는 그 뒤');
+  assert.deepStrictEqual(s.byIso['2026-10-03'].ushers, ['u2', 'u4'], '10/3 기도 백업(A, B)은 현관안내로 세우지 않는다');
+  assert.ok(s.byIso['2026-09-30'].ushers.length === 2, '9/30 현관안내는 9월 몫으로 따로 있다');
+  assert.deepStrictEqual(s.byIso['2026-10-07'].ushers, ['u5', 'A'], '다음 주는 그 뒤를 잇는다');
+  assert.strictEqual(s.backupDays.filter(d => d.split).map(d => d.iso).join(','), '2026-10-03');
+});
+
 console.log('\n' + passed + ' passed');
