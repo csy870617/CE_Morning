@@ -4,7 +4,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const { makeContext } = require('./fakeSheets');
+const { makeContext, apiStats } = require('./fakeSheets');
 
 const FILES = ['Rotation.gs', 'Sheets.gs', 'Calendar.gs', 'Render.gs', 'Qt.gs', 'Setup.gs', 'Menu.gs'];
 
@@ -2649,10 +2649,10 @@ test('달력을 그리다 도중에 멈춰도 그 전 달에 적어 둔 기록�
   ctx.ceRenderCalendar(2026, 10);
   ctx.ceRenderCalendar(2026, 9);
 
-  const orig = ctx.ceEnsureCalendarDropdown;
-  ctx.ceEnsureCalendarDropdown = () => { throw new Error('Service timed out'); };
+  const orig = ctx.ceDrawCalendarWeeks;
+  ctx.ceDrawCalendarWeeks = () => { throw new Error('Service timed out'); };
   assert.throws(() => ctx.ceRenderCalendar(2026, 10));
-  ctx.ceEnsureCalendarDropdown = orig;
+  ctx.ceDrawCalendarWeeks = orig;
 
   // 멈춘 상태에서 배정표를 만들면 다시 고르라고 알려 준다
   const out = ctx.ceGenerateMonth(2026, 9);
@@ -2698,6 +2698,121 @@ test('다른 사람이 배정표를 만드는 중이면 기다리라고 하고 �
   ctx.ceRunGenerate(2026, 9);
   assert.ok(ss.getSheetByName('2026-09'));
   assert.strictEqual(ctx.__lock.held, false, '끝나면 잠금을 푼다');
+});
+
+/* ---- 달력을 빨리 띄우기 ---- */
+
+function pickMonth(ctx, ss, ym) {
+  const cal = ss.getSheetByName('달력(예외자)');
+  cal._set(1, 2, ym);
+  ctx.onEdit({ range: cal.getRange(1, 2), value: ym });
+}
+function countCalls(fn) {
+  apiStats.calls = 0; apiStats.roundTrips = 0; apiStats.pendingWrites = false;
+  fn();
+  return { calls: apiStats.calls, roundTrips: apiStats.roundTrips };
+}
+
+test('달을 고르면 시트에 보내는 호출이 적고, 쓰는 도중에 다시 읽느라 기다리지 않는다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceRenderCalendar(2026, 9);
+  const cal = ss.getSheetByName('달력(예외자)');
+  const d = findDayCell(cal, 15);
+  cal._set(d.row, d.col, '설3');
+  const moved = countCalls(() => pickMonth(ctx, ss, '2026-10'));
+  assert.ok(moved.calls <= 15, '달을 옮기는 데 ' + moved.calls + '번');
+  assert.strictEqual(moved.roundTrips, 0);
+  assert.ok(ss.toasts.slice(-1)[0].msg.indexOf('2026-10 달력을 불러왔습니다') >= 0);
+  const back = countCalls(() => pickMonth(ctx, ss, '2026-09'));
+  assert.ok(back.calls <= 15, '돌아오는 데 ' + back.calls + '번');
+  assert.strictEqual(cal._get(d.row, d.col), '설3', '적어 둔 이름이 다시 나온다');
+});
+
+test('달력에서 바뀐 것이 없으면 저장 탭에 다시 쓰지 않는다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceRenderCalendar(2026, 9);
+  const cal = ss.getSheetByName('달력(예외자)');
+  const d = findDayCell(cal, 15);
+  cal._set(d.row, d.col, '설3');
+  let writes = 0;
+  const orig = ctx.ceStoreRows;
+  ctx.ceStoreRows = list => { writes++; return orig(list); };
+  ctx.ceRenderCalendar(2026, 10);
+  assert.strictEqual(writes, 1, '새로 적은 것은 저장한다');
+  ctx.ceRenderCalendar(2026, 9);
+  ctx.ceRenderCalendar(2026, 10);
+  ctx.ceRenderCalendar(2026, 11);
+  assert.strictEqual(writes, 1, '그냥 넘겨 본 달은 저장하지 않는다');
+  ctx.ceStoreRows = orig;
+  const stored = plain(ctx.ceReadStoredExceptions()).map(e => e.start + ' ' + e.name);
+  assert.deepStrictEqual(stored, ['2026-09-15 설3']);
+});
+
+test('6주인 달 → 4주인 달로 옮기면 아래 두 주 칸이 비고, 돌아오면 6주째 이름이 그대로다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceRenderCalendar(2026, 8);                        // 2026-08 은 6주
+  const cal = ss.getSheetByName('달력(예외자)');
+  const d31 = findDayCell(cal, 31);
+  assert.strictEqual(d31.row, 15, '8/31 은 6주째 줄');
+  cal._set(d31.row, d31.col, '김집사(설교)');
+  ctx.ceRenderCalendar(2026, 2);                        // 2026-02 는 딱 4주
+  for (let r = 12; r <= 15; r++) {
+    for (let c = 1; c <= 7; c++) {
+      assert.strictEqual(cal._get(r, c), '', r + '행 ' + c + '열이 비어야 한다');
+      assert.strictEqual(cal.backgrounds.get(r + ',' + c), undefined, r + '행 ' + c + '열 바탕색');
+    }
+  }
+  assert.strictEqual(String(cal._get(4, 1)), '1', '2/1 은 첫 주 일요일');
+  assert.strictEqual(String(cal._get(10, 7)), '28');
+  ctx.ceRenderCalendar(2026, 8);
+  assert.strictEqual(cal._get(d31.row, d31.col), '김집사(설교)');
+  assert.strictEqual(cal.backgrounds.get('14,' + (d31.col + 1)), '#efefef', '8월 뒤 9월 칸은 회색');
+});
+
+test('예전 모양으로 그려진 달력은 한 번만 틀부터 다시 그리고, 그 뒤로는 날짜 칸만 고친다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceRenderCalendar(2026, 9);
+  const store = ss.getSheetByName('_달력저장');
+  const cal = ss.getSheetByName('달력(예외자)');
+  store._set(1, 10, '');                                // 예전 코드로 그린 달력
+  let frames = 0;
+  const orig = ctx.ceDrawCalendarFrame;
+  ctx.ceDrawCalendarFrame = sh => { frames++; return orig(sh); };
+  ctx.ceRenderCalendar(2026, 10);
+  assert.strictEqual(frames, 1);
+  assert.strictEqual(store._get(1, 10), '달력틀 2');
+  ctx.ceRenderCalendar(2026, 11);
+  ctx.ceRenderCalendar(2026, 12);
+  assert.strictEqual(frames, 1, '틀은 다시 그리지 않는다');
+  cal._set(3, 1, '');                                   // 누가 머리글을 지웠다
+  ctx.ceRenderCalendar(2026, 9);
+  assert.strictEqual(frames, 2, '틀이 흐트러지면 다시 그린다');
+  assert.strictEqual(cal._get(3, 1), '일');
+  assert.strictEqual(cal._get(1, 2), '2026-09');
+  ctx.ceDrawCalendarFrame = orig;
+});
+
+test('연월 칸에 2026년 9월 처럼 적어도 그 달로 그리고 연월 칸을 2026-09 로 맞춘다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceRenderCalendar(2026, 10);
+  pickMonth(ctx, ss, '2026년 9월');
+  const cal = ss.getSheetByName('달력(예외자)');
+  assert.strictEqual(cal._get(1, 2), '2026-09');
+  assert.deepStrictEqual(plain(ctx.ceStoreGetShownMonth()), { year: 2026, month: 9 });
+});
+
+test('달력 탭을 지운 채로 배정표를 만들어도 그 달에 적어 둔 기록은 지워지지 않는다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceRenderCalendar(2026, 9);
+  const cal = ss.getSheetByName('달력(예외자)');
+  const d = findDayCell(cal, 15);
+  cal._set(d.row, d.col, '설3');
+  ctx.ceRenderCalendar(2026, 10);
+  ctx.ceRenderCalendar(2026, 9);
+  ss.deleteSheet(cal);
+  ctx.ceGenerateMonth(2026, 9);
+  const stored = plain(ctx.ceReadStoredExceptions()).map(e => e.start + ' ' + e.name);
+  assert.deepStrictEqual(stored, ['2026-09-15 설3']);
 });
 
 console.log('\n' + passed + ' passed');

@@ -1394,7 +1394,8 @@ function ceRoleLabel(role) {
 /* 여기에 넣어 두고 새 달 내용을 꺼내 옵니다.                           */
 /* ------------------------------------------------------------------ */
 
-var CE_STORE = { SHOWN_LABEL_COL: 5, SHOWN_VALUE_COL: 6, WARN_COL: 8 };
+/* 1행: A~C 머리글, E·F 지금 그려 둔 달, H 경고 글, J 달력 틀 모양 번호 (틀을 바꾸면 한 번 전체를 다시 그림) */
+var CE_STORE = { SHOWN_LABEL_COL: 5, SHOWN_VALUE_COL: 6, WARN_COL: 8, LAYOUT_COL: 10 };
 var CE_STORE_WARNING = '※ [' + CE_TAB.CALENDAR + '] 에 적은 빠지는 사람 기록을 달마다 모아 두는 곳입니다. ' +
   '이 탭을 지우거나 고치면 적어 둔 기록이 사라집니다.';
 
@@ -1427,6 +1428,47 @@ function ceProtectStore(sh) {
   }
 }
 
+/**
+ * 저장 탭을 읽기 한 번으로 통째로 가져옵니다. 달을 옮길 때마다 불리므로 칸마다 따로 읽지 않습니다.
+ *   entries : 적어 둔 기록 [{name, start, end, role}]
+ *   shown   : 달력이 지금 그려 놓은 달 (B1 값이 아니라 마지막으로 다 그린 달), 없으면 null
+ *   layout  : 달력 틀 모양 번호
+ *   rows    : 기록이 들어 있는 줄 수 (머리글 제외)
+ *   ready   : 머리글·경고 글이 제자리에 있고 숨겨져 있어 따로 손볼 것이 없음
+ */
+function ceStoreLoad() {
+  var sh = ceSheet(CE_TAB.STORE, false);
+  if (!sh) return { sh: null, entries: [], shown: null, layout: '', rows: 0, ready: false };
+  var last = Math.max(sh.getLastRow(), 1);
+  var v = sh.getRange(1, 1, last, CE_STORE.LAYOUT_COL).getValues();
+  var entries = [];
+  for (var i = 1; i < v.length; i++) {
+    var iso = ceCellToIso(v[i][0]);
+    var name = String(v[i][1] == null ? '' : v[i][1]).trim();
+    if (!iso || !name) continue;
+    entries.push({ name: name, start: iso, end: iso, role: ceNormalizeRole(v[i][2]) });
+  }
+  return {
+    sh: sh,
+    entries: entries,
+    shown: ceParseYearMonth(v[0][CE_STORE.SHOWN_VALUE_COL - 1]),
+    layout: String(v[0][CE_STORE.LAYOUT_COL - 1]),
+    rows: last - 1,
+    ready: String(v[0][0]).trim() === '날짜' &&
+      String(v[0][CE_STORE.WARN_COL - 1]) === CE_STORE_WARNING &&
+      sh.isSheetHidden()
+  };
+}
+
+/** ceStoreLoad 결과에서 손볼 것이 있으면 손보고, 쓸 수 있는 저장 탭을 돌려줍니다. */
+function ceStoreReady(store) {
+  if (!store.ready) {
+    store.sh = ceStoreSheet();
+    store.ready = true;
+  }
+  return store.sh;
+}
+
 /** 달력이 지금 어느 달을 그려 놓고 있는지 (B1 값이 아니라, 마지막으로 그린 달) */
 function ceStoreGetShownMonth() {
   var sh = ceSheet(CE_TAB.STORE, false);
@@ -1434,40 +1476,65 @@ function ceStoreGetShownMonth() {
   return ceParseYearMonth(sh.getRange(1, CE_STORE.SHOWN_VALUE_COL).getValue());
 }
 
-function ceStoreSetShownMonth(year, month) {
-  var sh = ceStoreSheet();
+function ceStoreSetShownMonth(year, month, sh) {
+  sh = sh || ceStoreSheet();
   sh.getRange(1, CE_STORE.SHOWN_VALUE_COL).setNumberFormat('@').setValue(ceFormatYearMonth(year, month));
 }
 
 /** 달력을 새로 그리는 동안은 '어느 달인지 모름' 으로 둡니다. (도중에 멈추면 반쯤 그린 달력을 저장하지 않게) */
-function ceStoreClearShownMonth() {
-  var sh = ceSheet(CE_TAB.STORE, false);
+function ceStoreClearShownMonth(sh) {
+  sh = sh || ceSheet(CE_TAB.STORE, false);
   if (!sh) return;
   sh.getRange(1, CE_STORE.SHOWN_VALUE_COL).setValue('');
 }
 
-function ceReadStoredExceptions() {
-  var sh = ceSheet(CE_TAB.STORE, false);
-  if (!sh || sh.getLastRow() < 2) return [];
-  var values = sh.getRange(2, 1, sh.getLastRow() - 1, 3).getValues();
-  var out = [];
-  for (var i = 0; i < values.length; i++) {
-    var iso = ceCellToIso(values[i][0]);
-    var name = String(values[i][1] == null ? '' : values[i][1]).trim();
-    if (!iso || !name) continue;
-    out.push({ name: name, start: iso, end: iso, role: ceNormalizeRole(values[i][2]) });
-  }
-  return out;
+/** 달력 틀을 다 그렸다고 적어 둡니다. 번호가 다르면 다음에 틀부터 다시 그립니다. */
+function ceStoreSetLayout(sh, layout) {
+  sh.getRange(1, CE_STORE.LAYOUT_COL).setNumberFormat('@').setValue(layout);
 }
 
-function ceWriteStoredExceptions(entries) {
-  var sh = ceStoreSheet();
-  if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, 3).clearContent();
-  if (!entries.length) return;
+function ceReadStoredExceptions() {
+  return ceStoreLoad().entries;
+}
 
+/** 기록을 저장 탭 한 줄씩으로. 날짜순으로 정렬합니다. */
+function ceStoreRows(entries) {
   var rows = entries.map(function (e) { return [e.start, e.name, ceRoleLabel(e.role)]; });
   rows.sort(function (a, b) { return a[0] < b[0] ? -1 : (a[0] > b[0] ? 1 : 0); });
-  sh.getRange(2, 1, rows.length, 3).setValues(rows);
+  return rows;
+}
+
+/** 두 기록 목록이 순서와 상관없이 같은지 */
+function ceSameStoredEntries(a, b) {
+  if (a.length !== b.length) return false;
+  function keys(list) {
+    return list.map(function (e) { return e.start + '\u0000' + e.name + '\u0000' + ceRoleLabel(e.role); }).sort();
+  }
+  var ka = keys(a);
+  var kb = keys(b);
+  for (var i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return false;
+  return true;
+}
+
+/**
+ * 기록을 통째로 갈아 끼웁니다.
+ * store(ceStoreLoad 결과)를 주면 이미 읽어 둔 내용과 같을 때는 아무것도 쓰지 않고,
+ * 줄 수도 다시 읽지 않습니다. 돌려주는 값은 실제로 썼는지입니다.
+ */
+function ceWriteStoredExceptions(entries, store) {
+  if (store && store.sh && ceSameStoredEntries(store.entries, entries)) return false;
+  var sh = store ? ceStoreReady(store) : ceStoreSheet();
+  var oldRows = store && store.sh === sh ? store.rows : sh.getLastRow() - 1;
+  var rows = ceStoreRows(entries);
+  if (oldRows > rows.length) {
+    sh.getRange(2 + rows.length, 1, oldRows - rows.length, 3).clearContent();
+  }
+  if (rows.length) sh.getRange(2, 1, rows.length, 3).setValues(rows);
+  if (store) {
+    store.entries = entries.slice();
+    store.rows = rows.length;
+  }
+  return true;
 }
 
 /** 예외(휴가·휴일)는 달마다 저장해 둔 것을 전부 모아 씁니다. */
@@ -1496,8 +1563,19 @@ var CE_CAL = {
   YM_COL: 2,
   HEAD_ROW: 3,
   FIRST_WEEK_ROW: 4,
-  COLS: 7
+  COLS: 7,
+  MAX_WEEKS: 6          // 한 달은 많아야 6주에 걸칩니다
 };
+
+/*
+ * 달력 틀(1~3줄, 열 너비, 칸 서식) 모양 번호.
+ * 틀은 처음 한 번만 그리고, 달을 옮길 때는 날짜 칸만 새로 씁니다.
+ * 틀 모양을 바꾸면 이 번호를 올리세요. 다음에 달을 옮길 때 틀부터 한 번 다시 그립니다.
+ */
+var CE_CAL_LAYOUT = '달력틀 2';
+var CE_CAL_PICK_TEXT = '◀ 이 칸을 눌러 달을 고르세요. 고르는 즉시 그 달 달력이 나옵니다. 적어 두신 내용은 달마다 남습니다.';
+var CE_CAL_HEADERS = ['일', '월', '화', '수', '목', '금', '토'];
+var CE_CAL_DATE_BG = '#f3f3f3';
 
 /* 달력 위 설명. 한 줄에 하나씩, 짧게. */
 var CE_CAL_HELP = [
@@ -1619,21 +1697,18 @@ function ceCalendarYearMonth() {
   return ceParseYearMonth(sh.getRange(CE_CAL.YM_ROW, CE_CAL.YM_COL).getValue());
 }
 
-/**
- * 화면에 그려져 있는 격자를 읽어 예외 목록을 만듭니다.
- * ym 은 그 격자가 어느 달의 것인지입니다. (B1 값이 아니라 마지막으로 그린 달)
- */
-function ceReadCalendarExceptions(ym) {
-  var sh = ceSheet(CE_TAB.CALENDAR, false);
-  if (!sh) return [];
-  if (!ym) ym = ceStoreGetShownMonth() || ceCalendarYearMonth();
-  if (!ym) return [];
+/** 달력 탭의 1줄 ~ 6주째 이름 칸까지를 읽기 한 번으로 가져옵니다. */
+function ceReadCalendarGrid(sh) {
+  var rows = CE_CAL.FIRST_WEEK_ROW - 1 + CE_CAL.MAX_WEEKS * 2;
+  return sh.getRange(1, 1, rows, CE_CAL.COLS).getValues();
+}
 
+/** 읽어 둔 격자(ceReadCalendarGrid)에서 ym 달의 예외 목록을 뽑습니다. */
+function ceCalendarGridExceptions(grid, ym) {
   var weeks = ceCalendarWeeks(ym.year, ym.month);
   var out = [];
   for (var w = 0; w < weeks.length; w++) {
-    var nameRow = CE_CAL.FIRST_WEEK_ROW + w * 2 + 1;
-    var row = sh.getRange(nameRow, 1, 1, CE_CAL.COLS).getValues()[0];
+    var row = grid[CE_CAL.FIRST_WEEK_ROW + w * 2] || [];     // 이름 줄 (0부터 세는 번호)
     for (var c = 0; c < CE_CAL.COLS; c++) {
       var cell = weeks[w][c];
       if (!cell.inMonth) continue;
@@ -1647,14 +1722,34 @@ function ceReadCalendarExceptions(ym) {
 }
 
 /**
- * 지금 그려져 있는 달의 내용을 저장소에 넣습니다.
- * 그 달의 기존 기록은 갈아 끼우고, 다른 달은 그대로 둡니다.
+ * 화면에 그려져 있는 격자를 읽어 예외 목록을 만듭니다.
+ * ym 은 그 격자가 어느 달의 것인지입니다. (B1 값이 아니라 마지막으로 그린 달)
  */
-function ceSaveCalendar() {
-  var shown = ceStoreGetShownMonth();
-  if (!shown) return 0;
+function ceReadCalendarExceptions(ym) {
+  var sh = ceSheet(CE_TAB.CALENDAR, false);
+  if (!sh) return [];
+  if (!ym) ym = ceStoreGetShownMonth() || ceCalendarYearMonth();
+  if (!ym) return [];
+  return ceCalendarGridExceptions(ceReadCalendarGrid(sh), ym);
+}
 
-  var fresh = ceReadCalendarExceptions(shown);
+/**
+ * 지금 그려져 있는 달의 내용을 저장소에 넣습니다.
+ * 그 달의 기존 기록은 갈아 끼우고, 다른 달은 그대로 둡니다. 바뀐 것이 없으면 쓰지 않습니다.
+ * store(ceStoreLoad 결과)·grid(ceReadCalendarGrid 결과)를 넘기면 다시 읽지 않고,
+ * store.entries 는 저장한 뒤의 목록으로 바뀝니다.
+ */
+function ceSaveCalendar(store, grid) {
+  store = store || ceStoreLoad();
+  var shown = store.shown;
+  if (!shown) return 0;
+  if (!grid) {
+    var sh = ceSheet(CE_TAB.CALENDAR, false);
+    if (!sh) return 0;        // 달력 탭이 없으면 적어 둔 기록을 건드리지 않습니다
+    grid = ceReadCalendarGrid(sh);
+  }
+
+  var fresh = ceCalendarGridExceptions(grid, shown);
   var weeks = ceCalendarWeeks(shown.year, shown.month);
   var mine = {};
   for (var w = 0; w < weeks.length; w++) {
@@ -1663,45 +1758,37 @@ function ceSaveCalendar() {
     }
   }
 
-  var kept = ceReadStoredExceptions().filter(function (e) { return !mine[e.start]; });
-  ceWriteStoredExceptions(kept.concat(fresh));
+  var kept = store.entries.filter(function (e) { return !mine[e.start]; });
+  ceWriteStoredExceptions(kept.concat(fresh), store);
   return fresh.length;
 }
 
+/** 읽어 둔 격자 위쪽이 지금 모양의 달력 틀인지 */
+function ceCalendarFrameOk(grid) {
+  if (!grid) return false;
+  return String(grid[0][0]) === '연월' &&
+    String(grid[0][2]) === CE_CAL_PICK_TEXT &&
+    String(grid[1][0]) === CE_CAL_HELP.join('\n') &&
+    grid[2].map(String).join('|') === CE_CAL_HEADERS.join('|');
+}
+
 /**
- * 달력을 해당 연월로 다시 그립니다.
- * 날짜만 새로 채우고 이름 칸은 비워 둡니다. 이전에 적어 둔 내용은 남지 않습니다.
+ * 달력 틀을 처음부터 그립니다. 처음 만들 때나 틀이 흐트러졌을 때만 부릅니다.
+ * 날짜 칸이 들어갈 6주 자리의 글씨 굵기·줄바꿈·높이도 여기서 한 번에 정해 둡니다.
  */
-function ceRenderCalendar(year, month) {
-  ceSaveCalendar();               // 보고 있던 달의 내용을 먼저 넣어 둡니다
-  // 다 그릴 때까지는 '어느 달인지 모름' 으로 둡니다. 도중에 멈추면(시간 초과 등)
-  // 반쯤 그린 달력이 그 전 달 내용으로 저장되어 그 달 기록이 지워지는 일을 막습니다.
-  ceStoreClearShownMonth();
-
-  var sh = ceSheet(CE_TAB.CALENDAR, true);
-  var weeks = ceCalendarWeeks(year, month);
-
-  var byIso = {};
-  var stored = ceReadStoredExceptions();
-  for (var si = 0; si < stored.length; si++) {
-    if (!byIso[stored[si].start]) byIso[stored[si].start] = [];
-    byIso[stored[si].start].push({ name: stored[si].name, role: stored[si].role });
-  }
+function ceDrawCalendarFrame(sh) {
   sh.clear();
   sh.clearNotes();
-  // 달마다 주 수가 5주/6주로 달라지므로 지난번 병합을 먼저 풉니다.
+  // 예전 달력은 달마다 병합이 달랐으므로 먼저 풉니다.
   sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns()).breakApart();
 
   sh.getRange(CE_CAL.YM_ROW, 1).setValue('연월').setFontWeight('bold');
-
-  var ymCell = sh.getRange(CE_CAL.YM_ROW, CE_CAL.YM_COL);
-  ymCell.setNumberFormat('@');
-  ymCell.setValue(ceFormatYearMonth(year, month))
+  sh.getRange(CE_CAL.YM_ROW, CE_CAL.YM_COL).setNumberFormat('@')
     .setFontWeight('bold').setBackground('#fff2cc').setHorizontalAlignment('center');
   ceEnsureCalendarDropdown();
 
   sh.getRange(CE_CAL.YM_ROW, 3, 1, 5).merge()
-    .setValue('◀ 이 칸을 눌러 달을 고르세요. 고르는 즉시 그 달 달력이 나옵니다. 적어 두신 내용은 달마다 남습니다.')
+    .setValue(CE_CAL_PICK_TEXT)
     .setFontColor('#666666');
 
   sh.setRowHeight(2, 58);
@@ -1709,40 +1796,100 @@ function ceRenderCalendar(year, month) {
     .setValue(CE_CAL_HELP.join('\n'))
     .setFontColor('#666666').setWrap(true).setVerticalAlignment('middle');
 
-  var headers = [['일', '월', '화', '수', '목', '금', '토']];
-  sh.getRange(CE_CAL.HEAD_ROW, 1, 1, CE_CAL.COLS).setValues(headers)
+  sh.getRange(CE_CAL.HEAD_ROW, 1, 1, CE_CAL.COLS).setValues([CE_CAL_HEADERS])
     .setBackground(CE_COLOR.HEAD_BG).setFontColor('#ffffff')
     .setFontWeight('bold').setHorizontalAlignment('center');
 
-  for (var w = 0; w < weeks.length; w++) {
-    var dateRow = CE_CAL.FIRST_WEEK_ROW + w * 2;
-    var nameRow = dateRow + 1;
-    var dates = [];
-    var names = [];
-    var colors = [];
+  var weights = [];
+  var aligns = [];
+  var wraps = [];
+  for (var w = 0; w < CE_CAL.MAX_WEEKS; w++) {
+    var wt = [], al = [], wr = [], wt2 = [], al2 = [], wr2 = [];
     for (var c = 0; c < CE_CAL.COLS; c++) {
-      var cell = weeks[w][c];
-      dates.push(cell.inMonth ? cell.day : '');
-      names.push(cell.inMonth ? ceFormatNameCell(byIso[cell.iso] || []) : '');
-      colors.push(cell.inMonth ? null : CE_COLOR.BAND_BG);
+      wt.push('bold'); al.push('left'); wr.push(false);       // 날짜 줄
+      wt2.push('normal'); al2.push('left'); wr2.push(true);   // 이름 줄
     }
-    sh.getRange(dateRow, 1, 1, CE_CAL.COLS).setValues([dates])
-      .setFontWeight('bold').setHorizontalAlignment('left').setBackground('#f3f3f3');
-    sh.getRange(nameRow, 1, 1, CE_CAL.COLS).setValues([names]).setWrap(true);
-    for (var k = 0; k < CE_CAL.COLS; k++) {
-      if (colors[k]) {
-        sh.getRange(dateRow, k + 1, 2, 1).setBackground(colors[k]);
-      }
-    }
-    sh.setRowHeight(nameRow, 44);
+    weights.push(wt, wt2);
+    aligns.push(al, al2);
+    wraps.push(wr, wr2);
+    sh.setRowHeight(CE_CAL.FIRST_WEEK_ROW + w * 2 + 1, 44);
   }
+  sh.getRange(CE_CAL.FIRST_WEEK_ROW, 1, CE_CAL.MAX_WEEKS * 2, CE_CAL.COLS)
+    .setFontWeights(weights).setHorizontalAlignments(aligns).setWraps(wraps);
 
+  sh.setColumnWidths(1, CE_CAL.COLS, 120);
+  sh.setFrozenRows(CE_CAL.HEAD_ROW);
+}
+
+/**
+ * 날짜·이름 칸 6주 자리를 한 번에 씁니다. (값 한 번, 바탕색 한 번, 테두리 두 번)
+ * 이번 달에 없는 주(5주·4주인 달)는 비워 둡니다.
+ */
+function ceDrawCalendarWeeks(sh, weeks, byIso) {
+  var values = [];
+  var colors = [];
+  for (var w = 0; w < CE_CAL.MAX_WEEKS; w++) {
+    var dates = [], names = [], dateBg = [], nameBg = [];
+    for (var c = 0; c < CE_CAL.COLS; c++) {
+      var cell = w < weeks.length ? weeks[w][c] : null;
+      var inMonth = !!(cell && cell.inMonth);
+      dates.push(inMonth ? cell.day : '');
+      names.push(inMonth ? ceFormatNameCell(byIso[cell.iso] || []) : '');
+      dateBg.push(!cell ? null : (inMonth ? CE_CAL_DATE_BG : CE_COLOR.BAND_BG));
+      nameBg.push(!cell || inMonth ? null : CE_COLOR.BAND_BG);
+    }
+    values.push(dates, names);
+    colors.push(dateBg, nameBg);
+  }
+  sh.getRange(CE_CAL.FIRST_WEEK_ROW, 1, CE_CAL.MAX_WEEKS * 2, CE_CAL.COLS)
+    .setValues(values).setBackgrounds(colors);
+
+  // 지난번에 그린 달이 이번보다 주가 많았을 수 있으므로 테두리를 아래까지 지우고 다시 긋습니다.
+  sh.getRange(CE_CAL.HEAD_ROW, 1, 1 + CE_CAL.MAX_WEEKS * 2, CE_CAL.COLS)
+    .setBorder(false, false, false, false, false, false);
   var lastRow = CE_CAL.FIRST_WEEK_ROW + weeks.length * 2 - 1;
   sh.getRange(CE_CAL.HEAD_ROW, 1, lastRow - CE_CAL.HEAD_ROW + 1, CE_CAL.COLS)
     .setBorder(true, true, true, true, true, true, CE_COLOR.BORDER, SpreadsheetApp.BorderStyle.SOLID);
-  for (var col = 1; col <= CE_CAL.COLS; col++) sh.setColumnWidth(col, 120);
-  sh.setFrozenRows(CE_CAL.HEAD_ROW);
-  ceStoreSetShownMonth(year, month);
+}
+
+/**
+ * 달력을 해당 연월로 다시 그립니다. 그 달에 적어 두었던 이름은 저장소에서 꺼내 채웁니다.
+ *
+ * 빨리 뜨도록, 읽기는 맨 앞에서 두 번(저장 탭·달력 탭)으로 끝내고
+ * 쓰기는 날짜 칸을 통째로 몇 번에 나눠 씁니다. 틀은 처음이거나 흐트러졌을 때만 다시 그립니다.
+ */
+function ceRenderCalendar(year, month) {
+  var sh = ceSheet(CE_TAB.CALENDAR, false);
+  var created = !sh;
+  if (created) sh = ceSheet(CE_TAB.CALENDAR, true);
+
+  var store = ceStoreLoad();
+  var grid = created ? null : ceReadCalendarGrid(sh);
+  var storeSh = ceStoreReady(store);
+
+  if (grid) ceSaveCalendar(store, grid);   // 보고 있던 달의 내용을 먼저 넣어 둡니다 (바뀐 게 없으면 안 씀)
+  var frameOk = !!store.shown && store.layout === CE_CAL_LAYOUT && ceCalendarFrameOk(grid);
+  // 다 그릴 때까지는 '어느 달인지 모름' 으로 둡니다. 도중에 멈추면(시간 초과 등)
+  // 반쯤 그린 달력이 그 전 달 내용으로 저장되어 그 달 기록이 지워지는 일을 막습니다.
+  ceStoreClearShownMonth(storeSh);
+
+  if (!frameOk) ceDrawCalendarFrame(sh);
+
+  var ym = ceFormatYearMonth(year, month);
+  if (!frameOk || String(grid[CE_CAL.YM_ROW - 1][CE_CAL.YM_COL - 1]) !== ym) {
+    sh.getRange(CE_CAL.YM_ROW, CE_CAL.YM_COL).setValue(ym);
+  }
+
+  var byIso = {};
+  for (var si = 0; si < store.entries.length; si++) {
+    var e = store.entries[si];
+    if (!byIso[e.start]) byIso[e.start] = [];
+    byIso[e.start].push({ name: e.name, role: e.role });
+  }
+  ceDrawCalendarWeeks(sh, ceCalendarWeeks(year, month), byIso);
+
+  if (!frameOk) ceStoreSetLayout(storeSh, CE_CAL_LAYOUT);
+  ceStoreSetShownMonth(year, month, storeSh);
   return sh;
 }
 
@@ -3588,7 +3735,9 @@ function ceOnCalendarMonthPick(e) {
   if (e.range.getRow() !== CE_CAL.YM_ROW || e.range.getColumn() !== CE_CAL.YM_COL) return;
 
   var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var ym = ceParseYearMonth(e.range.getValue());
+  // 고른 값은 이벤트에 실려 오므로 칸을 다시 읽지 않습니다. (붙여넣기 등으로 없을 때만 읽음)
+  var picked = e.value !== undefined ? e.value : e.range.getValue();
+  var ym = ceParseYearMonth(picked);
   if (!ym) {
     ss.toast('연월을 알아볼 수 없습니다. 2026-09 형식으로 골라 주세요.', '달력', 5);
     return;

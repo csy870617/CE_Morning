@@ -1,6 +1,28 @@
 /* 구글 시트 API 를 아주 얇게 흉내 낸 껍데기.
    시트에 붙는 코드(Setup/Sheets/Calendar/Render)를 Node 에서 한 번 돌려 보기 위한 것입니다.
-   값·메모·병합·배경색만 실제로 기억하고, 나머지 서식은 받아만 두고 버립니다. */
+   값·메모·병합·배경색만 실제로 기억하고, 나머지 서식은 받아만 두고 버립니다.
+
+   apiStats 는 시트에 보낸 호출 수를 셉니다. 실제 시트에서는 호출 하나하나가 서버를 다녀오고,
+   쓰기 뒤에 읽기가 오면 그때까지 쌓인 쓰기를 먼저 보내느라 한 번 더 기다립니다(roundTrips). */
+const apiStats = { calls: 0, roundTrips: 0, pendingWrites: false };
+function countCall(name) {
+  apiStats.calls++;
+  const isRead = /^(get|is)/.test(name);
+  if (isRead) {
+    if (apiStats.pendingWrites) apiStats.roundTrips++;
+    apiStats.pendingWrites = false;
+  } else {
+    apiStats.pendingWrites = true;
+  }
+}
+function counted(obj, skip) {
+  Object.keys(obj).forEach(k => {
+    const f = obj[k];
+    if (typeof f !== 'function' || k.charAt(0) === '_' || (skip && skip.indexOf(k) >= 0)) return;
+    obj[k] = function () { countCall(k); return f.apply(this, arguments); };
+  });
+  return obj;
+}
 
 function makeRange(sheet, row, col, numRows, numCols) {
   const r = {
@@ -95,9 +117,31 @@ function makeRange(sheet, row, col, numRows, numCols) {
     return r;
   };
   r.getBackground = () => sheet.backgrounds.get(`${row},${col}`);
+  r.setBackgrounds = colors => {
+    if (colors.length !== numRows || colors.some(line => line.length !== numCols)) {
+      throw new Error('setBackgrounds 크기가 안 맞음');
+    }
+    for (let i = 0; i < numRows; i++) {
+      for (let j = 0; j < numCols; j++) {
+        const key = `${row + i},${col + j}`;
+        const c = colors[i][j];
+        if (c === null || c === undefined || c === '') sheet.backgrounds.delete(key);
+        else sheet.backgrounds.set(key, c);
+      }
+    }
+    return r;
+  };
   ['setFontColor', 'setFontWeight', 'setFontSize', 'setFontStyle',
    'setHorizontalAlignment', 'setWrap', 'setNumberFormat', 'setBorder'].forEach(m => { r[m] = () => r; });
-  return r;
+  ['setFontWeights', 'setHorizontalAlignments', 'setWraps'].forEach(m => {
+    r[m] = grid => {
+      if (grid.length !== numRows || grid.some(line => line.length !== numCols)) {
+        throw new Error(m + ' 크기가 안 맞음');
+      }
+      return r;
+    };
+  });
+  return counted(r, ['getSheet', 'getRow', 'getColumn', 'getNumRows', 'getNumColumns', 'getA1Notation']);
 }
 
 function makeSheet(name) {
@@ -190,6 +234,7 @@ function makeSheet(name) {
     rowHeights: new Map(),
     setColumnWidth(c, w) { sheet.columnWidths.set(c, w); return sheet; },
     setRowHeight(r, h) { sheet.rowHeights.set(r, h); return sheet; },
+    setColumnWidths(c, n, w) { for (let i = 0; i < n; i++) sheet.columnWidths.set(c + i, w); return sheet; },
     setFrozenRows: () => sheet,
     setFrozenColumns: () => sheet,
     hideSheet() { sheet.hidden = true; return sheet; },
@@ -203,7 +248,7 @@ function makeSheet(name) {
     },
     getProtections() { return sheet.protections.slice(); }
   };
-  return sheet;
+  return counted(sheet, ['getName', 'getRange', 'getMaxRows', 'getMaxColumns']);
 }
 
 function makeSpreadsheet() {
@@ -354,4 +399,4 @@ function makeContext() {
   return ctx;
 }
 
-module.exports = { makeContext };
+module.exports = { makeContext, apiStats };

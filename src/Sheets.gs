@@ -379,7 +379,8 @@ function ceRoleLabel(role) {
 /* 여기에 넣어 두고 새 달 내용을 꺼내 옵니다.                           */
 /* ------------------------------------------------------------------ */
 
-var CE_STORE = { SHOWN_LABEL_COL: 5, SHOWN_VALUE_COL: 6, WARN_COL: 8 };
+/* 1행: A~C 머리글, E·F 지금 그려 둔 달, H 경고 글, J 달력 틀 모양 번호 (틀을 바꾸면 한 번 전체를 다시 그림) */
+var CE_STORE = { SHOWN_LABEL_COL: 5, SHOWN_VALUE_COL: 6, WARN_COL: 8, LAYOUT_COL: 10 };
 var CE_STORE_WARNING = '※ [' + CE_TAB.CALENDAR + '] 에 적은 빠지는 사람 기록을 달마다 모아 두는 곳입니다. ' +
   '이 탭을 지우거나 고치면 적어 둔 기록이 사라집니다.';
 
@@ -412,6 +413,47 @@ function ceProtectStore(sh) {
   }
 }
 
+/**
+ * 저장 탭을 읽기 한 번으로 통째로 가져옵니다. 달을 옮길 때마다 불리므로 칸마다 따로 읽지 않습니다.
+ *   entries : 적어 둔 기록 [{name, start, end, role}]
+ *   shown   : 달력이 지금 그려 놓은 달 (B1 값이 아니라 마지막으로 다 그린 달), 없으면 null
+ *   layout  : 달력 틀 모양 번호
+ *   rows    : 기록이 들어 있는 줄 수 (머리글 제외)
+ *   ready   : 머리글·경고 글이 제자리에 있고 숨겨져 있어 따로 손볼 것이 없음
+ */
+function ceStoreLoad() {
+  var sh = ceSheet(CE_TAB.STORE, false);
+  if (!sh) return { sh: null, entries: [], shown: null, layout: '', rows: 0, ready: false };
+  var last = Math.max(sh.getLastRow(), 1);
+  var v = sh.getRange(1, 1, last, CE_STORE.LAYOUT_COL).getValues();
+  var entries = [];
+  for (var i = 1; i < v.length; i++) {
+    var iso = ceCellToIso(v[i][0]);
+    var name = String(v[i][1] == null ? '' : v[i][1]).trim();
+    if (!iso || !name) continue;
+    entries.push({ name: name, start: iso, end: iso, role: ceNormalizeRole(v[i][2]) });
+  }
+  return {
+    sh: sh,
+    entries: entries,
+    shown: ceParseYearMonth(v[0][CE_STORE.SHOWN_VALUE_COL - 1]),
+    layout: String(v[0][CE_STORE.LAYOUT_COL - 1]),
+    rows: last - 1,
+    ready: String(v[0][0]).trim() === '날짜' &&
+      String(v[0][CE_STORE.WARN_COL - 1]) === CE_STORE_WARNING &&
+      sh.isSheetHidden()
+  };
+}
+
+/** ceStoreLoad 결과에서 손볼 것이 있으면 손보고, 쓸 수 있는 저장 탭을 돌려줍니다. */
+function ceStoreReady(store) {
+  if (!store.ready) {
+    store.sh = ceStoreSheet();
+    store.ready = true;
+  }
+  return store.sh;
+}
+
 /** 달력이 지금 어느 달을 그려 놓고 있는지 (B1 값이 아니라, 마지막으로 그린 달) */
 function ceStoreGetShownMonth() {
   var sh = ceSheet(CE_TAB.STORE, false);
@@ -419,40 +461,65 @@ function ceStoreGetShownMonth() {
   return ceParseYearMonth(sh.getRange(1, CE_STORE.SHOWN_VALUE_COL).getValue());
 }
 
-function ceStoreSetShownMonth(year, month) {
-  var sh = ceStoreSheet();
+function ceStoreSetShownMonth(year, month, sh) {
+  sh = sh || ceStoreSheet();
   sh.getRange(1, CE_STORE.SHOWN_VALUE_COL).setNumberFormat('@').setValue(ceFormatYearMonth(year, month));
 }
 
 /** 달력을 새로 그리는 동안은 '어느 달인지 모름' 으로 둡니다. (도중에 멈추면 반쯤 그린 달력을 저장하지 않게) */
-function ceStoreClearShownMonth() {
-  var sh = ceSheet(CE_TAB.STORE, false);
+function ceStoreClearShownMonth(sh) {
+  sh = sh || ceSheet(CE_TAB.STORE, false);
   if (!sh) return;
   sh.getRange(1, CE_STORE.SHOWN_VALUE_COL).setValue('');
 }
 
-function ceReadStoredExceptions() {
-  var sh = ceSheet(CE_TAB.STORE, false);
-  if (!sh || sh.getLastRow() < 2) return [];
-  var values = sh.getRange(2, 1, sh.getLastRow() - 1, 3).getValues();
-  var out = [];
-  for (var i = 0; i < values.length; i++) {
-    var iso = ceCellToIso(values[i][0]);
-    var name = String(values[i][1] == null ? '' : values[i][1]).trim();
-    if (!iso || !name) continue;
-    out.push({ name: name, start: iso, end: iso, role: ceNormalizeRole(values[i][2]) });
-  }
-  return out;
+/** 달력 틀을 다 그렸다고 적어 둡니다. 번호가 다르면 다음에 틀부터 다시 그립니다. */
+function ceStoreSetLayout(sh, layout) {
+  sh.getRange(1, CE_STORE.LAYOUT_COL).setNumberFormat('@').setValue(layout);
 }
 
-function ceWriteStoredExceptions(entries) {
-  var sh = ceStoreSheet();
-  if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, 3).clearContent();
-  if (!entries.length) return;
+function ceReadStoredExceptions() {
+  return ceStoreLoad().entries;
+}
 
+/** 기록을 저장 탭 한 줄씩으로. 날짜순으로 정렬합니다. */
+function ceStoreRows(entries) {
   var rows = entries.map(function (e) { return [e.start, e.name, ceRoleLabel(e.role)]; });
   rows.sort(function (a, b) { return a[0] < b[0] ? -1 : (a[0] > b[0] ? 1 : 0); });
-  sh.getRange(2, 1, rows.length, 3).setValues(rows);
+  return rows;
+}
+
+/** 두 기록 목록이 순서와 상관없이 같은지 */
+function ceSameStoredEntries(a, b) {
+  if (a.length !== b.length) return false;
+  function keys(list) {
+    return list.map(function (e) { return e.start + '\u0000' + e.name + '\u0000' + ceRoleLabel(e.role); }).sort();
+  }
+  var ka = keys(a);
+  var kb = keys(b);
+  for (var i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return false;
+  return true;
+}
+
+/**
+ * 기록을 통째로 갈아 끼웁니다.
+ * store(ceStoreLoad 결과)를 주면 이미 읽어 둔 내용과 같을 때는 아무것도 쓰지 않고,
+ * 줄 수도 다시 읽지 않습니다. 돌려주는 값은 실제로 썼는지입니다.
+ */
+function ceWriteStoredExceptions(entries, store) {
+  if (store && store.sh && ceSameStoredEntries(store.entries, entries)) return false;
+  var sh = store ? ceStoreReady(store) : ceStoreSheet();
+  var oldRows = store && store.sh === sh ? store.rows : sh.getLastRow() - 1;
+  var rows = ceStoreRows(entries);
+  if (oldRows > rows.length) {
+    sh.getRange(2 + rows.length, 1, oldRows - rows.length, 3).clearContent();
+  }
+  if (rows.length) sh.getRange(2, 1, rows.length, 3).setValues(rows);
+  if (store) {
+    store.entries = entries.slice();
+    store.rows = rows.length;
+  }
+  return true;
 }
 
 /** 예외(휴가·휴일)는 달마다 저장해 둔 것을 전부 모아 씁니다. */

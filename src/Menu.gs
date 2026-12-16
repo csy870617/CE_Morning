@@ -40,7 +40,9 @@ function ceOnCalendarMonthPick(e) {
   if (e.range.getRow() !== CE_CAL.YM_ROW || e.range.getColumn() !== CE_CAL.YM_COL) return;
 
   var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var ym = ceParseYearMonth(e.range.getValue());
+  // 고른 값은 이벤트에 실려 오므로 칸을 다시 읽지 않습니다. (붙여넣기 등으로 없을 때만 읽음)
+  var picked = e.value !== undefined ? e.value : e.range.getValue();
+  var ym = ceParseYearMonth(picked);
   if (!ym) {
     ss.toast('연월을 알아볼 수 없습니다. 2026-09 형식으로 골라 주세요.', '달력', 5);
     return;
