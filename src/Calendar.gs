@@ -195,10 +195,27 @@ function ceReadCalendarExceptions(ym) {
 }
 
 /**
+ * 읽어 둔 격자의 날짜 칸이 ym 달 날짜 그대로 제자리에 있는지.
+ * 달력 탭에 줄이나 열을 끼워 넣거나 지우면 이름 칸 자리가 어긋나, 날짜 숫자를 이름으로 읽게 됩니다.
+ */
+function ceCalendarGridMatches(grid, ym) {
+  if (!grid || !ym) return false;
+  var weeks = ceCalendarWeeks(ym.year, ym.month);
+  for (var w = 0; w < weeks.length; w++) {
+    var row = grid[CE_CAL.FIRST_WEEK_ROW - 1 + w * 2] || [];
+    for (var c = 0; c < CE_CAL.COLS; c++) {
+      if (weeks[w][c].inMonth && Number(row[c]) !== weeks[w][c].day) return false;
+    }
+  }
+  return true;
+}
+
+/**
  * 지금 그려져 있는 달의 내용을 저장소에 넣습니다.
  * 그 달의 기존 기록은 갈아 끼우고, 다른 달은 그대로 둡니다. 바뀐 것이 없으면 쓰지 않습니다.
  * store(ceStoreLoad 결과)·grid(ceReadCalendarGrid 결과)를 넘기면 다시 읽지 않고,
  * store.entries 는 저장한 뒤의 목록으로 바뀝니다.
+ * 날짜 칸이 제자리에 없으면(줄·열을 끼우거나 지움) 아무것도 저장하지 않고 -1 을 돌려줍니다.
  */
 function ceSaveCalendar(store, grid) {
   store = store || ceStoreLoad();
@@ -209,6 +226,8 @@ function ceSaveCalendar(store, grid) {
     if (!sh) return 0;        // 달력 탭이 없으면 적어 둔 기록을 건드리지 않습니다
     grid = ceReadCalendarGrid(sh);
   }
+  // 어긋난 채로 읽으면 적어 둔 기록이 날짜 숫자로 바뀌어 저장되므로, 저장해 둔 기록을 그대로 둡니다.
+  if (!ceCalendarGridMatches(grid, shown)) return -1;
 
   var fresh = ceCalendarGridExceptions(grid, shown);
   var weeks = ceCalendarWeeks(shown.year, shown.month);
@@ -330,8 +349,11 @@ function ceRenderCalendar(year, month, opts) {
   var grid = created ? null : ceReadCalendarGrid(sh);
   var storeSh = ceStoreReady(store);
 
-  if (grid) ceSaveCalendar(store, grid);   // 보고 있던 달의 내용을 먼저 넣어 둡니다 (바뀐 게 없으면 안 씀)
-  var frameOk = !!store.shown && store.layout === CE_CAL_LAYOUT && ceCalendarFrameOk(grid);
+  // 보고 있던 달의 내용을 먼저 넣어 둡니다 (바뀐 게 없으면 안 씀).
+  // 줄·열이 어긋나 읽지 못했으면 opts.unsaved 로 알리고, 틀부터 새로 그립니다.
+  var aligned = !!grid && !!store.shown && ceCalendarGridMatches(grid, store.shown);
+  if (grid && ceSaveCalendar(store, grid) < 0) opts.unsaved = true;
+  var frameOk = aligned && store.layout === CE_CAL_LAYOUT && ceCalendarFrameOk(grid);
   // 다 그릴 때까지는 '어느 달인지 모름' 으로 둡니다. 도중에 멈추면(시간 초과 등)
   // 반쯤 그린 달력이 그 전 달 내용으로 저장되어 그 달 기록이 지워지는 일을 막습니다.
   ceStoreClearShownMonth(storeSh);

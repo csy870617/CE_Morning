@@ -163,6 +163,7 @@ function ceIsBlank(iso, role, exceptions) {
  * 그 역할을 콕 집어 '휴일(현관안내)' 로 적은 경우만 봅니다.
  * 현관안내는 수요일과 토요일을 함께 맡는 주 단위 담당이라, 수요일 하루가
  * 휴일이라고 그 주 안내를 통째로 비우면 토요일이 빈손이 됩니다.
+ * (현관안내는 그 주 기도 백업 날 중 하루라도 이렇게 적혀 있으면 그 주를 비웁니다)
  */
 function ceIsHolidayForRoleOnly(iso, role, exceptions) {
   return ceHasMark(iso, role, exceptions, ceIsOffName, true);
@@ -696,14 +697,10 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr, opts) {
   }
 
   /**
-   * 현관안내는 한 주에 여러 명을 세웁니다.
-   * busy 에 든 사람(그 주 기도 백업)과 이미 뽑은 사람은 건너뜁니다.
-   * 건너뛴 사람의 차례는 소모되지 않아 다음 주에 그대로 돌아옵니다.
-   */
-  /**
    * 기도 백업은 주 단위입니다. 그 주 첫 기도 백업 날에 두 사람을 뽑아
    * 그 주 수요일·토요일을 함께 맡깁니다. 그 주 기도 백업 날 모두 설 수 있는
-   * 사람만 고릅니다 (하루라도 빠지면 그 주는 다음 사람이 맡고, 차례는 다음 주에 돌아옵니다).
+   * 사람만 고릅니다 (하루라도 빠지면 그 주는 다음 사람이 맡고, 건너뛴 사람은
+   * 명단이 한 바퀴 돌아 다시 차례가 올 때 섭니다).
    * 휴일·빈칸인 날은 따지지 않습니다. 그 주가 통째로 휴일·빈칸이면 순번을 쓰지 않습니다.
    */
   function pickBackupWeek(firstIso) {
@@ -712,6 +709,8 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr, opts) {
     for (var b = 0; b < backupDows.length; b++) {
       var bIso = ceIso(ceAddDays(ceParseIso(wk), backupDows[b] - 1));
       if (bIso < firstIso) continue;               // 기준일 앞
+      // 리셋으로 나뉜 주: 1일 앞 두 사람은 1일부터의 날을 맡지 않으므로 그날은 따지지 않습니다.
+      if (splitWeek && wk === splitWeek && firstIso < splitFrom && bIso >= splitFrom) continue;
       if (ceIsBlank(bIso, CE_ROLE.BACKUP, ex) || ceIsHoliday(bIso, CE_ROLE.BACKUP, ex)) continue;
       days.push(bIso);
     }
@@ -822,11 +821,8 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr, opts) {
       });
       if (splitPart && newPart) {
         // 그 주 현관안내도 1일부터의 날을 맡을 두 사람을 리셋한 달 순번으로 따로 세웁니다.
-        usherWeeks.push({
-          iso: iso, dow: dow, ushers: [], split: true,
-          offUsher: ceIsHolidayForRoleOnly(iso, CE_ROLE.USHER, ex),
-          gapUsher: false
-        });
+        // (휴일(현관안내) 인지는 아래에서 그 주 날들을 보고 정합니다)
+        usherWeeks.push({ iso: iso, dow: dow, ushers: [], split: true, offUsher: false, gapUsher: false });
       }
     }
 
@@ -834,11 +830,7 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr, opts) {
       // 현관안내는 그 주에 한 번, 두 명씩 세웁니다.
       // 그 주 기도 백업과 겹치면 안 되므로, 자리만 잡아 두고
       // 그 주 배정이 다 끝난 뒤에 아래에서 한꺼번에 뽑습니다.
-      usherWeeks.push({
-        iso: iso, dow: dow, ushers: [],
-        offUsher: ceIsHolidayForRoleOnly(iso, CE_ROLE.USHER, ex),
-        gapUsher: false
-      });
+      usherWeeks.push({ iso: iso, dow: dow, ushers: [], offUsher: false, gapUsher: false });
     }
   }
 
@@ -919,13 +911,6 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr, opts) {
       }
       rsUsherDone = true;
     }
-    if (isFixedDay(uw.iso) && fixedHas('usher', ceWeekStart(uw.iso))) {
-      // 이미 지난 주: 지금 표에 적힌 그대로. 순번은 쓰지 않습니다.
-      uw.ushers = (fx.usher[ceWeekStart(uw.iso)] || []).slice();
-      uw.gapUsher = false;
-      uw.locked = true;
-      continue;
-    }
     // 현관안내는 그 주 수요일·토요일(기도 백업 요일)을 함께 맡으므로,
     // 그중 하루라도 빠지는 사람은 그 주를 건너뛰고 다음 주에 먼저 섭니다 (takeUshers).
     // 리셋으로 나뉜 주는 1일 앞 날과 1일부터의 날을 따로 맡습니다.
@@ -937,6 +922,18 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr, opts) {
       if (udIso < uw.iso) continue;
       if (splitWeek && uwWeek === splitWeek && !uw.split && udIso >= splitFrom) continue;
       uwDays.push(udIso);
+    }
+    // '휴일(현관안내)' · '빈칸(현관안내)' 는 그 주 수요일이든 토요일이든 한 날에만 적어도 그 주를 비웁니다.
+    uw.offUsher = false;
+    for (var uo = 0; uo < uwDays.length; uo++) {
+      if (ceIsHolidayForRoleOnly(uwDays[uo], CE_ROLE.USHER, ex)) uw.offUsher = true;
+    }
+    if (isFixedDay(uw.iso) && fixedHas('usher', uwWeek)) {
+      // 이미 지난 주: 지금 표에 적힌 그대로. 순번은 쓰지 않습니다.
+      uw.ushers = (fx.usher[uwWeek] || []).slice();
+      uw.gapUsher = false;
+      uw.locked = true;
+      continue;
     }
     // 그 날들 기도 백업으로 선 사람은 현관안내로 세우지 않습니다.
     uw.busy = [];

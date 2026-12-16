@@ -1216,4 +1216,41 @@ test('기도 백업이 2주마다 같은 짝으로 돌아도 현관안내에서 
   assert.ok(Math.max.apply(null, n) - Math.min.apply(null, n) <= 1, JSON.stringify(count));
 });
 
+test("'휴일(현관안내)' 를 토요일에만 적어도 그 주 현관안내를 비운다", () => {
+  const rot = { sermon: ['가'], usher: ['안1', '안2', '안3'] };
+  const ex = [{ name: '휴일', start: '2026-09-05', end: '2026-09-05', role: R.CE_ROLE.USHER }];
+  const s = R.ceBuildSchedule(HOL_CFG, rot, ex, '2026-09-12');
+  assert.deepStrictEqual(s.usherWeeks[0].ushers, []);
+  assert.strictEqual(s.usherWeeks[0].offUsher, true);
+  assert.deepStrictEqual(s.usherWeeks[1].ushers, ['안1', '안2'], '순번은 소모되지 않는다');
+  assert.strictEqual(s.usherWeeks[1].offUsher, false);
+});
+
+test('리셋으로 나뉜 주 앞쪽(9/30) 두 사람은 1일부터의 날(10/3)에 빠지는 것으로 건너뛰지 않는다', () => {
+  const c = Object.assign({}, CFG, { restartYm: '2026-10' });
+  const rot = { sermon: ['S1', 'S2', 'S3'], backup: ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8'] };
+  const base = R.ceBuildSchedule(c, rot, [], '2026-10-31');
+  const pair = base.byIso['2026-09-30'].backups;
+  assert.strictEqual(pair.length, 2);
+  const ex = [{ name: pair[0], start: '2026-10-03', end: '2026-10-03', role: R.CE_ROLE.ALL }];
+  const s = R.ceBuildSchedule(c, rot, ex, '2026-10-31');
+  assert.deepStrictEqual(s.byIso['2026-09-30'].backups, pair, '9/30 은 그대로');
+  assert.ok(s.byIso['2026-10-03'].backups.indexOf(pair[0]) < 0, '10/3 에는 빠진다');
+  const exWed = [{ name: pair[0], start: '2026-09-30', end: '2026-09-30', role: R.CE_ROLE.ALL }];
+  assert.ok(R.ceBuildSchedule(c, rot, exWed, '2026-10-31').byIso['2026-09-30'].backups.indexOf(pair[0]) < 0,
+    '9/30 에 빠지면 건너뛴다');
+});
+
+test('기도 백업에서 건너뛴 사람은 다음 주에 먼저 서지 않고, 명단이 돌아 차례가 올 때 선다', () => {
+  const rot = { sermon: ['S1', 'S2', 'S3'], backup: ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8'] };
+  const ex = [{ name: 'B1', start: '2026-09-05', end: '2026-09-05', role: R.CE_ROLE.ALL }];
+  const s = R.ceBuildSchedule(CFG, rot, ex, '2026-10-31');
+  assert.deepStrictEqual(s.byIso['2026-09-02'].backups, ['B2', 'B3'], 'B1 은 첫 주를 건너뜀');
+  assert.deepStrictEqual(s.byIso['2026-09-09'].backups, ['B4', 'B5'], '다음 주에 먼저 서지 않는다');
+  assert.ok(s.byIso['2026-09-23'].backups.indexOf('B1') >= 0, '한 바퀴 돌아 차례가 오면 선다');
+  const rules = require('fs').readFileSync(require('path').join(__dirname, '../src/Setup.gs'), 'utf8');
+  const line = rules.split('\n').filter(l => l.indexOf("['기도 백업',") >= 0)[0];
+  assert.ok(line && line.indexOf('다음 주에 먼저') < 0, '규칙 안내도 그렇게 적는다: ' + line);
+});
+
 console.log('\n' + passed + ' passed');

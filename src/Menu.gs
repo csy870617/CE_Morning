@@ -49,8 +49,14 @@ function ceOnCalendarMonthPick(e) {
   }
   try {
     ss.toast(ceFormatYearMonth(ym.year, ym.month) + ' 달력을 불러오는 중입니다… 잠시만 기다려 주세요.', '달력', 30);
-    ceRenderCalendar(ym.year, ym.month, { loading: true });
-    ss.toast(ceFormatYearMonth(ym.year, ym.month) + ' 달력을 불러왔습니다.', '달력', 5);
+    var ro = { loading: true };
+    ceRenderCalendar(ym.year, ym.month, ro);
+    if (ro.unsaved) {
+      ss.toast('달력의 줄이나 칸이 옮겨져 있어, 보고 있던 달에 새로 적은 내용은 저장하지 못했습니다. ' +
+        '전에 저장해 둔 기록으로 달력을 새로 그렸습니다. 빠진 이름이 있으면 그 달을 다시 골라 적어 주세요.', '달력', 15);
+    } else {
+      ss.toast(ceFormatYearMonth(ym.year, ym.month) + ' 달력을 불러왔습니다.', '달력', 5);
+    }
   } catch (err) {
     ss.toast('달력을 그리지 못했습니다: ' + err.message, '달력', 8);
   }
@@ -326,6 +332,15 @@ var CE_CONFIRM_MAX_LINES = 15;
  * 손으로 맞바꾸거나 고친 칸이 말없이 원래대로 돌아가지 않게 하려는 것입니다.
  */
 function ceConfirmOverwrite(ui, changes, info, today) {
+  if (info.unreadable) {
+    // 줄·열을 끼워 넣거나 지워 표 모양이 달라졌으면 적힌 이름을 읽을 수 없어, 무엇이 바뀌는지 보여 줄 수 없습니다.
+    var warn = ['[' + info.sheetName + '] 표가 이미 있는데, 줄이나 열을 끼워 넣거나 지워 모양이 달라져서 ' +
+        '적힌 이름을 읽지 못했습니다.',
+      '새로 만들면 지난 날짜까지 모두 지금 명단으로 다시 계산하고, 손으로 고치신 칸과 표 밖에 적어 두신 글도 지워집니다.',
+      '', '지금 표를 지키려면 [아니요] 를 누르고 끼워 넣은 줄·열을 지운 뒤 다시 만들어 주세요.',
+      '새로 만들까요?'];
+    return ui.alert('배정표 새로 만들기', warn.join('\n'), ui.ButtonSet.YES_NO) === ui.Button.YES;
+  }
   var lines = ['[' + info.sheetName + '] 표가 이미 있습니다. 새로 만들면 아래 칸의 이름이 바뀝니다.',
     '손으로 고치신 칸이면, 새로 만든 뒤 다시 고쳐 주셔야 합니다. 표 밖에 적어 두신 글도 지워집니다.', ''];
   var shown = changes.slice(0, CE_CONFIRM_MAX_LINES);

@@ -72,7 +72,8 @@ function ceGenerateMonth(year, month, opts) {
   } catch (err) {
     // 못 걸어도 배정은 그대로 됩니다. 체크가 저절로 풀리지 않을 뿐입니다.
   }
-  ceSaveCalendar();               // 달력에 적어만 두고 아직 안 넘긴 내용까지 반영
+  // 달력에 적어만 두고 아직 안 넘긴 내용까지 반영합니다. 달력 줄·칸이 어긋나 못 읽었으면 알립니다.
+  opts.calendarUnsaved = ceSaveCalendar() < 0;
 
   // 한 번 만드는 동안 같은 시트를 여러 번 읽지 않도록 읽은 것을 잠깐 모아 둡니다.
   ceCellsCache = {};
@@ -120,9 +121,12 @@ function ceGenerateMonthInner(year, month, opts) {
 
   var sheetName = ceMonthSheetName(year, month);
   var nb = ceNeighbourCells(year, month, grid);
-  if (opts.confirm && existing) {
-    var changes = ceChangedCells(thisYm, grid, sched, cfg, existing, opts.keepUntil);
-    if (changes.length && !opts.confirm(changes, { sheetName: sheetName, keep: keep })) {
+  // 표는 있는데 모양이 달라 읽지 못했으면, 지난 날짜를 지킬 수 없으니 새로 쓰기 전에 꼭 묻습니다.
+  var unreadable = !existing && !!ceSheet(sheetName, false);
+  if (opts.confirm && (existing || unreadable)) {
+    var changes = existing ? ceChangedCells(thisYm, grid, sched, cfg, existing, opts.keepUntil) : [];
+    if ((changes.length || unreadable) &&
+        !opts.confirm(changes, { sheetName: sheetName, keep: keep, unreadable: unreadable })) {
       return { cancelled: true, sheetName: sheetName, warnings: [], notes: [] };
     }
   }
@@ -134,8 +138,10 @@ function ceGenerateMonthInner(year, month, opts) {
     sheetName: sheetName,
     warnings: ceCollectWarnings(grid, sched, cfg),
     notes: ceKeepNotes(keep, thisYm)
+      .concat(unreadable ? ['[' + thisYm + '] 표의 모양이 달라져(줄·열을 끼워 넣거나 지움) 적힌 이름을 읽지 못해, ' +
+        '지난 날짜까지 지금 명단으로 새로 만들었습니다.'] : [])
       .concat(ceMissingPrevNotes(year, month, cfg))
-      .concat(ceCalendarStateNotes())
+      .concat(ceCalendarStateNotes(opts.calendarUnsaved))
       .concat(ceFallbackNotes(rot, cfg))
       .concat(ceHolidayListNotes(rot, sched, grid))
       .concat(ceSameDowHintNotes(sched, grid))
@@ -224,7 +230,12 @@ function ceKeepPlan(year, month, cfg, rot, ex, starts, buildEnd, keepUntil, cell
     ptr.usherOwed = expected.ptrAt.usherOwed.slice();
   }
 
-  return { cut: cut, fixed: fixed, resume: { iso: next, ptr: ptr } };
+  // 다음 날이 리셋한 달 1일이면 그 달은 맨 위부터 돌아야 하므로, 이 표에서 이어 갈 자리를 넘기지 않습니다.
+  // (넘기면 리셋한 달 날짜가 이 표 마지막 줄에서 지난달에 이어진 이름으로 나옵니다)
+  var resume = { iso: next, ptr: ptr };
+  if (cfg.restartYm && ym < cfg.restartYm && next >= cfg.restartYm + '-01') resume = null;
+
+  return { cut: cut, fixed: fixed, resume: resume };
 }
 
 /* 다시 그리면 저절로 다시 붙는 메모. 그대로 둔 칸의 메모에서는 빼고 옮깁니다. */
@@ -342,9 +353,17 @@ function ceMissingPrevNotes(year, month, cfg) {
     '지난달 표 이름을 바꾸셨거나 지우셨다면 되돌린 뒤 이 달을 다시 만들어 주세요.'];
 }
 
-/** 달력 탭의 연월 칸과 실제로 그려진 달이 어긋나 있으면 알려 줍니다. */
-function ceCalendarStateNotes() {
+/**
+ * 달력 탭의 연월 칸과 실제로 그려진 달이 어긋나 있으면 알려 줍니다.
+ * unsaved: 달력 줄·칸이 어긋나 화면에 적힌 내용을 읽지 못했는지 (ceSaveCalendar 가 -1)
+ */
+function ceCalendarStateNotes(unsaved) {
   if (!ceSheet(CE_TAB.CALENDAR, false)) return [];
+  if (unsaved) {
+    return ['[' + CE_TAB.CALENDAR + '] 탭의 줄이나 칸이 옮겨져 있어 화면에 적힌 내용을 읽지 못했습니다. ' +
+      '그래서 전에 저장해 둔 기록으로 배정했습니다. 연월 칸에서 달을 다시 골라 달력을 새로 그린 뒤, ' +
+      '빠진 이름을 다시 적고 배정표를 다시 만들어 주세요.'];
+  }
   var shown = ceStoreGetShownMonth();
   var picked = ceCalendarYearMonth();
   if (!shown) {
@@ -898,8 +917,10 @@ function ceReadMonthCellsNow(ym) {
   var grid = ceMonthGrid(Number(parts[0]), Number(parts[1]));
 
   // 표 전체를 한 번에 읽습니다. (주마다 따로 읽으면 달이 쌓일수록 느려집니다)
+  // 현관안내 열 오른쪽도 조금 더 읽습니다. H열에 열을 끼우면 현관안내가 오른쪽으로 밀립니다.
+  var width = CE_OUT.USHER_COL + 3;
   var scanTo = CE_OUT.FIRST_BLOCK_ROW + grid.weeks.length * 6;
-  var area = sh.getRange(1, 1, scanTo, CE_OUT.USHER_COL);
+  var area = sh.getRange(1, 1, scanTo, width);
   var values = area.getValues();
   var notes = area.getNotes();
 
@@ -914,9 +935,24 @@ function ceReadMonthCellsNow(ym) {
   var need = dateRows[grid.weeks.length - 1] + height - 1;
   if (need > scanTo) {
     // 위쪽에 줄을 끼워 넣어 표가 아래로 밀린 경우
-    area = sh.getRange(1, 1, need, CE_OUT.USHER_COL);
+    area = sh.getRange(1, 1, need, width);
     values = area.getValues();
     notes = area.getNotes();
+  }
+
+  // 날짜가 제자리(B~G열)에 있어야 읽습니다. 앞쪽에 열을 끼우거나 지우면 이름이 하루씩 밀려 읽히고,
+  // 다시 만들 때 그 밀린 이름이 지난 날짜로 굳어 버립니다. 그럴 때는 '모양이 다른 표' 로 봅니다.
+  for (var dw = 0; dw < grid.weeks.length; dw++) {
+    var dateRow = values[dateRows[dw] - 1] || [];
+    for (var dc = 0; dc < CE_OUT.COLS; dc++) {
+      if (Number(dateRow[CE_OUT.FIRST_COL - 1 + dc]) !== grid.weeks[dw][dc].day) return null;
+    }
+  }
+  // 현관안내 열은 머리글로 찾습니다. 못 찾으면(예전 표) 원래 자리(I열)를 봅니다.
+  var usherCol = CE_OUT.USHER_COL;
+  for (var hr = 0; hr < dateRows[0] - 1; hr++) {
+    var found = (values[hr] || []).indexOf(CE_USHER_HEADER);
+    if (found >= CE_OUT.FIRST_COL - 1 + CE_OUT.COLS) { usherCol = found + 1; break; }
   }
 
   // 블록 안 줄마다 무슨 줄인지: 'preacher' / 'sub' / '' (방송실 등 쓰지 않는 줄)
@@ -960,7 +996,7 @@ function ceReadMonthCellsNow(ym) {
     }
     var ushers = [];
     for (var u = 1; u < height; u++) {
-      ushers = ushers.concat(ceSplitNames((values[base + u] || [])[CE_OUT.USHER_COL - 1]));
+      ushers = ushers.concat(ceSplitNames((values[base + u] || [])[usherCol - 1]));
     }
     out.ushers[grid.weeks[w][0].iso] = ushers;
   }
@@ -1313,6 +1349,12 @@ function ceWriteMonthSheet(year, month, grid, sched, cfg, rot, nbIn) {
     var ownerPair = ownerCells ? ceOwnerBackupPair(ownerCells, week, cfg, weekOwner) : null;
     // 리셋한 달: 지난달 몫인 주는 기도 백업·현관안내 모두 비웁니다.
     var hideWeek = ceHidePrevMonth(cfg, nb.mine, weekOwner + '-01');
+    // 리셋한 달 바로 앞 달 표: 나뉜 주의 1일부터의 날은 리셋한 달 표가 주인입니다.
+    // (현관안내는 1일 앞 날만 맡고, 기도 백업은 리셋한 달 표에 적힌 사람을 그대로 씁니다)
+    var usherBefore = (!splitFrom && cfg.restartYm && cfg.restartYm > nb.mine &&
+      ceRestartSplitWeek(cfg) === week[0].iso) ? cfg.restartYm + '-01' : '';
+    var restartCells = usherBefore ? (nb.months[cfg.restartYm] || null) : null;
+    if (restartCells && !restartCells.restartMade) restartCells = null;   // 리셋 전에 만든 표는 따르지 않습니다
 
     for (var c = 0; c < CE_OUT.COLS; c++) {
       var cell = week[c];
@@ -1335,6 +1377,9 @@ function ceWriteMonthSheet(year, month, grid, sched, cfg, rot, nbIn) {
         // 수요일·토요일이 한 표 안에서도, 두 표 사이에서도 같은 사람입니다.
         if (borrowed && cell.iso.slice(0, 7) === weekOwner) subNames = borrowed.subs;
         else if (!slot.off && ownerPair) subNames = ownerPair;
+        subElsewhere[c] = true;
+      } else if (restartCells && borrowed && slot.label && cell.iso >= usherBefore) {
+        subNames = borrowed.subs;
         subElsewhere[c] = true;
       }
       // 이 달이 주인인 주는 다음 달로 넘어간 날(토요일 등)도 이 표가 정한 대로 둡니다.
@@ -1361,9 +1406,7 @@ function ceWriteMonthSheet(year, month, grid, sched, cfg, rot, nbIn) {
     // 현관안내도 그 주 주인 달 시트가 있으면 거기서 읽어 씁니다.
     var fromNb = ownerCells ? ownerCells.ushers[week[0].iso] : null;
     if (hideWeek) fromNb = [];
-    // 리셋한 달 바로 앞 달 표: 나뉜 주의 현관안내는 1일 앞 날만 맡습니다.
-    var usherBefore = (!splitFrom && cfg.restartYm && cfg.restartYm > nb.mine &&
-      ceRestartSplitWeek(cfg) === week[0].iso) ? cfg.restartYm + '-01' : '';
+    // (나뉜 주의 현관안내는 위 usherBefore 대로 1일 앞 날만 맡습니다)
     ceWriteUsherBlock(sh, base, week, sched, cfg, fromNb, splitFrom, usherBefore);
     sh.getRange(base, CE_OUT.FIRST_COL, CE_OUT.BLOCK_ROWS, CE_OUT.COLS).setHorizontalAlignment('center');
 
