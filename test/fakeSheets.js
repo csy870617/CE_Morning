@@ -151,6 +151,21 @@ function makeSheet(name) {
       sheet.backgrounds = shift(sheet.backgrounds);
       return sheet;
     },
+    deleteColumn(col) {
+      const shift = m => {
+        const moved = new Map();
+        for (const [k, v] of m) {
+          const [r, c] = k.split(',').map(Number);
+          if (c === col) continue;
+          moved.set(c > col ? `${r},${c - 1}` : k, v);
+        }
+        return moved;
+      };
+      sheet.cells = shift(sheet.cells);
+      sheet.notes = shift(sheet.notes);
+      sheet.backgrounds = shift(sheet.backgrounds);
+      return sheet;
+    },
     clear() {
       sheet.cells.clear(); sheet.notes.clear(); sheet.checkboxes.clear();
       sheet.backgrounds.clear();

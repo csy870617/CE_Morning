@@ -33,7 +33,6 @@ var CE_SETTING_ROWS = [
 function ceSetupAll() {
   var created = [];
   var updated = [];
-  var notices = [];               // 고치지 못해 직접 손봐 주셔야 하는 것
   var renamed = ceRenameLegacyTabs();
   ceRemoveQtTab();                // 예전 '생명의 삶' 탭은 이제 쓰지 않습니다
   try {
@@ -43,10 +42,10 @@ function ceSetupAll() {
   }
 
   if (ceSetupSettings()) created.push(CE_TAB.SETTINGS);
-  else ceDescribeUpgrade(CE_TAB.SETTINGS, ceUpgradeSettings(), '항목', updated, notices);
+  else ceDescribeUpgrade(CE_TAB.SETTINGS, ceUpgradeSettings(), '항목', updated);
 
   if (ceSetupRotation()) created.push(CE_TAB.ROTATION);
-  else ceDescribeUpgrade(CE_TAB.ROTATION, ceUpgradeRotation(), '명단', updated, notices);
+  else ceDescribeUpgrade(CE_TAB.ROTATION, ceUpgradeRotation(), '명단', updated);
 
   if (!ceSheet(CE_TAB.CALENDAR, false)) {
     var today = new Date();
@@ -55,14 +54,11 @@ function ceSetupAll() {
   }
   ceOrderTabs(null);
 
-  return { created: created, updated: updated, renamed: renamed, notices: notices };
+  return { created: created, updated: updated, renamed: renamed };
 }
 
-/**
- * 보완한 내용을 사람이 읽을 한 줄씩으로 옮겨 담습니다.
- * 직접 손봐 주셔야 하는 것(쓰지 않는 열 등)은 notices 에 따로 담습니다.
- */
-function ceDescribeUpgrade(tab, up, what, out, notices) {
+/** 보완한 내용을 사람이 읽을 한 줄씩으로 옮겨 담습니다. */
+function ceDescribeUpgrade(tab, up, what, out) {
   if (up.added.length) {
     out.push(tab + ': ' + what + ' ' + up.added.join(', ') + ' 추가');
   }
@@ -72,7 +68,9 @@ function ceDescribeUpgrade(tab, up, what, out, notices) {
   if (up.refreshed.length) {
     out.push(tab + ': 설명 ' + up.refreshed.length + '개를 최신 내용으로 맞춤');
   }
-  for (var u = 0; u < (up.unused || []).length; u++) (notices || out).push(tab + ': ' + up.unused[u]);
+  if ((up.removed || []).length) {
+    out.push(tab + ': ' + up.removed.join(', ') + ' 삭제 (기도 백업은 [기도 백업] 명단 하나로 수·토를 함께 돕니다)');
+  }
   return out;
 }
 
@@ -174,7 +172,16 @@ function ceUpgradeRotation() {
   var sh = ceSheet(CE_TAB.ROTATION, false);
   if (!sh) return { added: [], renamed: [], refreshed: [] };
 
+  // 예전 토요일 기도 백업 열(기도 백업(토)·토요백업·토요찬양)은 지웁니다.
+  // 기도 백업은 이제 [기도 백업] 명단 하나로 수·토를 함께 돕니다.
+  var removed = [];
   var found = ceRotationColumnMap(sh);
+  for (var guard = 0; found.oldSatBackup && guard < 10; guard++) {
+    removed.push('[' + sh.getRange(1, found.oldSatBackup).getValue() + '] 열(' +
+      ceColumnLetter(found.oldSatBackup) + '열)');
+    sh.deleteColumn(found.oldSatBackup);
+    found = ceRotationColumnMap(sh);
+  }
   var fresh = ceRefreshRotationHeaders(sh, found);
   var lastNameCol = 0;
   for (var key in found) {
@@ -200,13 +207,7 @@ function ceUpgradeRotation() {
     added.push(def.header);
     col++;
   }
-  var unused = [];
-  if (found.oldSatBackup) {
-    unused.push('[' + sh.getRange(1, found.oldSatBackup).getValue() + '] 열(' +
-      ceColumnLetter(found.oldSatBackup) + '열)은 이제 쓰지 않습니다. 기도 백업은 [기도 백업] 명단 하나로 ' +
-      '수·토를 함께 돕니다. 필요한 이름은 [기도 백업] 열로 옮기고 이 열은 지워 주세요');
-  }
-  return { added: added, renamed: fresh.renamed, refreshed: fresh.refreshed, unused: unused };
+  return { added: added, renamed: fresh.renamed, refreshed: fresh.refreshed, removed: removed };
 }
 
 /**

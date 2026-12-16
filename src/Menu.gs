@@ -92,12 +92,6 @@ function ceMenuSetup() {
       for (var u = 0; u < res.updated.length; u++) msg.push('  · ' + res.updated[u]);
     }
     if (!msg.length) msg.push('필요한 탭이 이미 모두 있고, 설명도 최신입니다.');
-    var notices = res.notices || [];
-    if (notices.length) {
-      msg.push('');
-      msg.push('※ 확인해 주세요');
-      for (var n = 0; n < notices.length; n++) msg.push('  · ' + notices[n]);
-    }
     var stale = [];
     if (ceSS().getSheetByName('장기예외')) stale.push('장기예외');
     if (ceSS().getSheetByName('_기록')) stale.push('_기록');

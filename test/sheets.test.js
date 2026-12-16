@@ -153,10 +153,11 @@ test('예전 머리글은 새 이름으로 바꾸고, 그냥 다르게 쓴 이�
   assert.deepStrictEqual(plain(up.renamed), ['수요백업 → 기도 백업']);
   assert.strictEqual(rot.getRange(1, 1).getValue(), '설교자', '쓰시던 이름은 건드리지 않는다');
   assert.strictEqual(rot.getRange(1, 2).getValue(), '기도 백업');
-  assert.strictEqual(rot.getRange(1, 3).getValue(), '수요현관', '같은 명단의 둘째 열은 읽지 않으므로 건드리지 않는다');
-  assert.strictEqual(rot.getRange(1, 4).getValue(), '토요백업', '안 쓰는 열도 지우거나 바꾸지 않는다');
-  assert.strictEqual(up.unused.length, 1);
-  assert.ok(up.unused[0].indexOf('[토요백업] 열(D열)은 이제 쓰지 않습니다') === 0, up.unused[0]);
+  const headers = [];
+  for (let c = 1; c <= rot.getLastColumn(); c++) headers.push(String(rot.getRange(1, c).getValue()));
+  assert.ok(headers.indexOf('수요현관') >= 0, '같은 명단의 둘째 열은 읽지 않으므로 건드리지 않는다: ' + headers);
+  assert.ok(headers.indexOf('토요백업') < 0, '이제 안 쓰는 토요일 열은 지운다: ' + headers);
+  assert.deepStrictEqual(plain(up.removed), ['[토요백업] 열(D열)']);
 
   // 적어 둔 이름은 그대로 읽힌다
   const read = ctx.ceReadRotations();
@@ -1944,8 +1945,8 @@ test('예전 버전 시트를 올리면 무엇을 고쳤는지 알려 준다', (
   assert.ok(msg.indexOf('보완한 내용') >= 0, msg);
   assert.ok(msg.indexOf('수요저녁 요일·토요찬양 요일 → 기도 백업 요일') >= 0, msg);
   assert.ok(msg.indexOf('수요현관 → 기도 백업') >= 0, msg);
-  // 예전 토요일 열은 지우지 않고, 옮겨 달라고 따로 알린다
-  assert.ok(msg.indexOf('확인해 주세요') >= 0 && msg.indexOf('[토요찬양] 열(D열)은 이제 쓰지 않습니다') >= 0, msg);
+  // 예전 토요일 열은 지우고 지웠다고 알린다
+  assert.ok(msg.indexOf('[토요찬양] 열(D열) 삭제') >= 0, msg);
   assert.ok(msg.indexOf('휴일(설교)') >= 0, msg);
   assert.ok(msg.indexOf('설명') >= 0, '설명을 맞췄다고 알려야 한다:\n' + msg);
   assert.ok(msg.indexOf('_기록') >= 0, '쓰지 않는 탭도 알려야 한다:\n' + msg);
@@ -1965,9 +1966,12 @@ test('값은 그대로 두고 이름과 설명만 바꾼다', () => {
   // 로테이션: 머리글은 바뀌고 적어 둔 이름은 그대로
   assert.strictEqual(rot._get(1, 3), '기도 백업');
   assert.strictEqual(rot._get(2, 3), '오권사');
-  // 예전 토요일 열은 지우지 않는다 (이름을 옮길 수 있게)
-  assert.strictEqual(rot._get(1, 4), '토요찬양');
-  assert.strictEqual(rot._get(2, 4), '서집사');
+  // 예전 토요일 열은 지워지고, 그 오른쪽 열이 한 칸 당겨진다
+  for (let c = 1; c <= rot.getLastColumn(); c++) {
+    assert.notStrictEqual(String(rot._get(1, c)), '토요찬양', c + '열');
+    assert.notStrictEqual(String(rot._get(2, c)), '서집사', c + '열');
+  }
+  assert.strictEqual(rot._get(1, 4), '토요설교', '지운 자리에 새 명단 열이 들어온다');
   // 설정 값이 살아 있으니 배정도 그대로 된다
   const cfg = ctx.ceReadConfig();
   assert.strictEqual(cfg.anchor, '2026-09-02');
@@ -1983,8 +1987,7 @@ test('두 번 눌러도 고칠 게 없다고 한다', () => {
   const msg = ctx.__alerts.join('\n');
   assert.ok(msg.indexOf('보완한 내용') < 0, '두 번째에는 고칠 게 없어야 한다:\n' + msg);
   assert.ok(msg.indexOf('이미 모두 있고') >= 0, msg);
-  // 직접 옮겨 주셔야 하는 열은 계속 알려 준다
-  assert.ok(msg.indexOf('[토요찬양] 열(D열)은 이제 쓰지 않습니다') >= 0, msg);
+  assert.ok(msg.indexOf('삭제') < 0, msg);
 });
 
 test('바로 전 버전(기도 백업 수·토 따로) 시트를 올리면 하나로 합친다', () => {
@@ -2006,13 +2009,21 @@ test('바로 전 버전(기도 백업 수·토 따로) 시트를 올리면 하�
   const msg = ctx.__alerts.join('\n');
   assert.ok(msg.indexOf('기도 백업(수) 요일·기도 백업(토) 요일 → 기도 백업 요일') >= 0, msg);
   assert.ok(msg.indexOf('기도 백업(수) → 기도 백업') >= 0, msg);
-  assert.ok(msg.indexOf('[기도 백업(토)] 열(D열)은 이제 쓰지 않습니다') >= 0, msg);
+  assert.ok(msg.indexOf('[기도 백업(토)] 열(D열) 삭제') >= 0, msg);
   assert.strictEqual(set._get(5, 1), '기도 백업 요일');
   assert.strictEqual(set._get(5, 2), '수,토');
   assert.strictEqual(String(set._get(6, 1) || ''), '', '토요일 줄은 합쳐져 없어진다');
   assert.strictEqual(rot._get(1, 3), '기도 백업');
   assert.deepStrictEqual(plain(ctx.ceReadRotations().backup), ['오권사']);
   assert.deepStrictEqual(plain(ctx.ceReadConfig().backupDows), [3, 6]);
+  // 토요일 열은 지워지고 나머지 명단은 그대로 읽힌다
+  assert.deepStrictEqual(plain([1, 2, 3, 4, 5].map(c => rot._get(1, c))),
+    ['설교', '토요설교', '기도 백업', '휴일(설교)', '현관안내']);
+  assert.deepStrictEqual(plain(ctx.ceReadRotations().holidaySermon), ['한목사']);
+  assert.deepStrictEqual(plain(ctx.ceReadRotations().usher), ['고집사']);
+  // 머리글 메모도 열과 함께 옮겨 간다
+  assert.ok(String(rot.notes.get('1,5') || '').indexOf('현관안내') >= 0 ||
+    String(rot.notes.get('1,5') || '').length > 0, '현관안내 머리글 메모');
 });
 
 test('메뉴에는 배정표 만들기와 초기 설정 만들기만 있다', () => {

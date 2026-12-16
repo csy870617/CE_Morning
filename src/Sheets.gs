@@ -255,7 +255,7 @@ function ceMatchRotationKey(header) {
   var wed = h.indexOf('수') >= 0;
 
   // 기도 백업은 이제 하나입니다. 예전 토요일 쪽 열(기도 백업(토)·토요백업·토요찬양)은
-  // 'oldSatBackup' 으로 알아만 두고 읽지는 않습니다. 초기 설정 때 쓰지 않는 열이라고 알려 드립니다.
+  // 'oldSatBackup' 으로 알아만 두고 읽지는 않습니다. 초기 설정 때 그 열을 지웁니다.
   if (h.indexOf('찬양') >= 0) return 'oldSatBackup';
   if (h.indexOf('현관') >= 0) return 'backup';          // 예전 이름: 수요현관
   if (h.indexOf('백업') >= 0) {
