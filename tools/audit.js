@@ -9,7 +9,7 @@
  *   1  격자는 주마다 월~토 6칸
  *   2  (하프) 인 사람은 두 바퀴에 한 번 선다 (보통 사람의 절반)
  *   3  같은 요일 때문에 바꾼 자리는 같은 달·같은 요일 묶음(평일) 안에서만
- *   4  같은 사람이 그 달 같은 요일 설교는 한 번 (못 풀면 경고)
+ *   4  같은 사람이 그 달 같은 요일 설교는 월요일 1번, 다른 요일 2번까지 (못 풀면 경고)
  *   5  현관안내는 그 주 기도 백업과 겹치지 않고, 주 안에 중복이 없다
  *   5b 기도 백업은 한 주 안의 백업 요일(수·토)을 같은 두 사람이 맡는다
  *   6  예외자(휴가)는 그 역할에 배정되지 않는다
@@ -81,7 +81,7 @@ function audit(label, cfg, rot, ex, y, m) {
     if (!d.preacher) return;
     const k = d.iso.slice(0, 7) + '/' + d.dow + '/' + d.preacher;
     dow[k] = (dow[k] || 0) + 1;
-    if (dow[k] > R.CE_SAME_DOW_MAX && !(s.byIso[d.iso] || {}).dowWarnSermon) {
+    if (dow[k] > R.ceSameDowMax(d.dow) && !(s.byIso[d.iso] || {}).dowWarnSermon) {
       bad(tag + ' ' + d.iso + ' 설교 ' + d.preacher + ' 가 그 요일에 ' + dow[k] + '번인데 경고가 없다');
     }
   });

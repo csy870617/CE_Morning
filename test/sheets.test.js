@@ -1431,7 +1431,7 @@ test('설명줄에는 색깔만 적고 괄호 설명은 붙이지 않는다', ()
   assert.ok(text.indexOf('한 사람씩만') < 0, text);
 });
 
-/* ---------- 같은 요일 설교는 한 달에 한 번 ---------- */
+/* ---------- 같은 요일 설교: 월요일 1번, 다른 요일 2번까지 ---------- */
 
 /** 평일이 주 5칸이라 명단이 5명이면 매주 같은 요일에 같은 사람이 섭니다. */
 function fiveSermons() {
@@ -1440,7 +1440,7 @@ function fiveSermons() {
   return r;
 }
 
-test('표에서도 같은 사람이 그 달 같은 요일에 두 번 설교하지 않는다', () => {
+test('표에서도 월요일 1번, 다른 요일 2번을 넘지 않는다', () => {
   const { ctx, ss } = prepared(fiveSermons());
   ctx.ceGenerateMonth(2026, 9);
   const sh = ss.getSheetByName('2026-09');
@@ -1458,8 +1458,9 @@ test('표에서도 같은 사람이 그 달 같은 요일에 두 번 설교하�
       if (!name) continue;
       const k = c + '/' + name;
       count[k] = (count[k] || 0) + 1;
-      assert.ok(count[k] <= 1,
-        iso + ' 설교 ' + name + ' 가 그 요일에 ' + count[k] + '번 (한 번이어야 한다)');
+      const max = c === 2 ? 1 : 2;           // B열 = 월요일
+      assert.ok(count[k] <= max,
+        iso + ' 설교 ' + name + ' 가 그 요일에 ' + count[k] + '번 (' + max + '번까지여야 한다)');
     }
     base += 4; w++;
   }
@@ -1480,7 +1481,7 @@ test('바꾼 칸에 메모가 붙고 배정 직후에도 알려 준다', () => {
   assert.ok(sermonNotes.every(n => n.indexOf('방송실') < 0), sermonNotes.join(' | '));
 
   const summary = plain(out.notes).join('\n');
-  assert.ok(summary.indexOf('같은 요일 두 번째라 순서를 바꾼 날') >= 0, summary);
+  assert.ok(summary.indexOf('같은 요일 횟수(월요일 1번, 다른 요일 2번)를 넘어 순서를 바꾼 날') >= 0, summary);
   assert.ok(summary.indexOf('방송실') < 0, summary);
   assert.deepStrictEqual(plain(out.warnings), [], '풀렸으면 경고가 없어야 한다');
 });
@@ -2045,7 +2046,7 @@ test('설정 탭 오른쪽에 배정 규칙을 한눈에 보여 준다', () => {
   for (let r = 2; r <= 20; r++) if (set._get(r, 5)) rules[set._get(r, 5)] = String(set._get(r, 6));
   ['차례', '설교', '기도 백업', '현관안내', '(하프)', '빠지는 사람', '휴일', '빈칸'].forEach(k =>
     assert.ok(rules[k], k + ' 규칙이 없다'));
-  assert.ok(rules['설교'].indexOf('같은 요일에 한 번만') >= 0, rules['설교']);
+  assert.ok(rules['설교'].indexOf('월요일은 1번, 다른 요일은 2번까지') >= 0, rules['설교']);
   assert.ok(rules['현관안내'].indexOf('설교자와는 겹쳐도') >= 0, rules['현관안내']);
   // 규칙 칸은 설정 항목으로 읽히지 않는다
   const cfg = ctx.ceReadConfig();

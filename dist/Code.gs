@@ -242,13 +242,24 @@ function ceDayGap(isoA, isoB) {
 
 /* ------------------------------------------------------------------ */
 /* 전체 배정                                                           */
-/* 한 사람이 그 달 같은 요일에 설교할 수 있는 횟수 */
-var CE_SAME_DOW_MAX = 1;
+/* 한 사람이 그 달 같은 요일에 설교할 수 있는 횟수.
+   월요일은 한 번, 나머지 평일은 두 번까지. */
+var CE_SAME_DOW_LIMITS = { 1: 1 };
+var CE_SAME_DOW_DEFAULT = 2;
+function ceSameDowMax(dow) {
+  return CE_SAME_DOW_LIMITS[dow] || CE_SAME_DOW_DEFAULT;
+}
 
 /* 같은 요일 몇 번째인지 사람이 읽는 말로: 1 -> '첫', 2 -> '두' ... */
 var CE_ORDINAL = ['', '첫', '두', '세', '네', '다섯', '여섯'];
-function ceSameDowOver() {
-  return (CE_ORDINAL[CE_SAME_DOW_MAX + 1] || String(CE_SAME_DOW_MAX + 1)) + ' 번째';
+function ceSameDowOver(dow) {
+  var n = ceSameDowMax(dow) + 1;
+  return (CE_ORDINAL[n] || String(n)) + ' 번째';
+}
+
+/* 안내에 쓰는 한 줄: '월요일 1번, 다른 요일 2번' */
+function ceSameDowLimitText() {
+  return '월요일 ' + ceSameDowMax(1) + '번, 다른 요일 ' + CE_SAME_DOW_DEFAULT + '번';
 }
 
 /* 메모를 붙일 자리와 문구 */
@@ -257,8 +268,8 @@ var CE_SAME_DOW_FIELDS = {
 };
 
 /**
- * 같은 사람이 그 달 같은 요일에 CE_SAME_DOW_MAX 번을 넘겨 설교하게 되면
- * (지금은 한 번: 같은 요일 두 번째부터) 다른 요일 설교자와 순서를 바꿉니다.
+ * 같은 사람이 그 달 같은 요일에 ceSameDowMax(요일) 번을 넘겨 설교하게 되면
+ * (월요일은 두 번째부터, 다른 요일은 세 번째부터) 다른 요일 설교자와 순서를 바꿉니다.
  *
  * 1) 먼저 바로 다음 평일과 바꿉니다. 그 때문에 옮겨 간 사람이 다음 날 요일에서
  *    겹치게 되면, 다음 날을 볼 때 같은 규칙으로 또 그다음 날과 바꿉니다.
@@ -299,7 +310,7 @@ function ceEnforceSameDowLimit(days, field, role, exceptions) {
     var a = days[i];
     if (!counts(a)) continue;
 
-    if (at(used, a.iso, a.dow, a[field]) < CE_SAME_DOW_MAX) {
+    if (at(used, a.iso, a.dow, a[field]) < ceSameDowMax(a.dow)) {
       bump(used, a.iso, a.dow, a[field], 1);
       continue;
     }
@@ -322,14 +333,14 @@ function ceEnforceSameDowLimit(days, field, role, exceptions) {
       bump(tally, b.iso, b.dow, b[field], 1);
 
       var day = CE_DOW_NAMES[a.dow] + '요일';
-      var over = ceSameDowOver();
+      var over = ceSameDowOver(a.dow);
       a[spec.note] = ceJoinNote(a[spec.note],
         day + ' ' + spec.label + spec.is + ' ' + over + '라 ' + b.iso + ' 과 순서 바꿈');
       b[spec.note] = ceJoinNote(b[spec.note],
         a.iso + ' 과 순서 바꿈 (' + day + ' ' + spec.label + ' ' + over + ')');
     } else {
       a[spec.warn] = CE_DOW_NAMES[a.dow] + '요일 ' + spec.label + spec.is +
-        ' 그 달에 ' + (CE_SAME_DOW_MAX + 1) + '번 이상입니다 (바꿀 상대를 찾지 못했습니다)';
+        ' 그 달에 ' + (ceSameDowMax(a.dow) + 1) + '번 이상입니다 (바꿀 상대를 찾지 못했습니다)';
     }
     bump(used, a.iso, a.dow, a[field], 1);
   }
@@ -360,7 +371,7 @@ function ceNextDaySwap(days, from, tally, field, role, exceptions) {
     if (b.swapGroup !== 'week' || !b[field]) continue;   // 토요일·휴일은 건너 다음 평일
     if (b.dow === a.dow) return null;
     if (b[field] === a[field]) return null;
-    if (count(a.iso, a.dow, b[field]) + 1 > CE_SAME_DOW_MAX) return null;
+    if (count(a.iso, a.dow, b[field]) + 1 > ceSameDowMax(a.dow)) return null;
     if (!ceIsAvailable(b[field], a.iso, role, exceptions)) return null;
     if (!ceIsAvailable(a[field], b.iso, role, exceptions)) return null;
     return b;
@@ -372,7 +383,7 @@ function ceNextDaySwap(days, from, tally, field, role, exceptions) {
  * 같은 요일이 넘치는 자리를 풀어 줄 상대를 한 방향으로 찾습니다.
  *   step  1 = 다음 날부터 뒤로,  -1 = 지난 날부터 앞으로
  * 같은 달 안에서, 요일이 다른 평일 중에서 찾습니다.
- * 맞바꾼 뒤 어느 쪽도 같은 요일 CE_SAME_DOW_MAX 번을 넘지 않아야 하고,
+ * 맞바꾼 뒤 어느 쪽도 그 요일 한도(ceSameDowMax)를 넘지 않아야 하고,
  * 휴가와 부딪히면 넘어갑니다.
  */
 function ceFindSameDowSwap(days, from, step, tally, field, role, exceptions) {
@@ -387,8 +398,8 @@ function ceFindSameDowSwap(days, from, step, tally, field, role, exceptions) {
     if (b.iso.slice(0, 7) !== month) break;        // 달을 넘기면서까지 찾지는 않습니다
     if (b.swapGroup !== 'week' || !b[field]) continue;
     if (b.dow === a.dow) continue;                 // 같은 요일끼리 바꾸면 뜻이 없습니다
-    if (count(a.iso, a.dow, b[field]) + 1 > CE_SAME_DOW_MAX) continue;
-    if (count(b.iso, b.dow, a[field]) + 1 > CE_SAME_DOW_MAX) continue;
+    if (count(a.iso, a.dow, b[field]) + 1 > ceSameDowMax(a.dow)) continue;
+    if (count(b.iso, b.dow, a[field]) + 1 > ceSameDowMax(b.dow)) continue;
     if (!ceIsAvailable(b[field], a.iso, role, exceptions)) continue;
     if (!ceIsAvailable(a[field], b.iso, role, exceptions)) continue;
     return b;
@@ -854,8 +865,9 @@ if (typeof module !== 'undefined') {
     ceIsAvailable: ceIsAvailable,
     cePickNext: cePickNext,
     ceEnforceSameDowLimit: ceEnforceSameDowLimit,
-    CE_SAME_DOW_MAX: CE_SAME_DOW_MAX,
+    ceSameDowMax: ceSameDowMax,
     ceSameDowOver: ceSameDowOver,
+    ceSameDowLimitText: ceSameDowLimitText,
     ceNextDaySwap: ceNextDaySwap,
     ceWeekStart: ceWeekStart,
     ceDayGap: ceDayGap,
@@ -1740,7 +1752,7 @@ function ceSwapSummaryNotes(sched, grid) {
 
   var notes = [];
   if (moved.length) {
-    notes.push('같은 요일 ' + ceSameDowOver() + '라 순서를 바꾼 날: ' + moved.join(', '));
+    notes.push('같은 요일 횟수(' + ceSameDowLimitText() + ')를 넘어 순서를 바꾼 날: ' + moved.join(', '));
   }
   if (notes.length) {
     notes.push('바뀐 칸에 메모가 붙어 있습니다. 칸 오른쪽 위 검은 삼각형에 마우스를 올리면 보입니다.');
@@ -1924,9 +1936,8 @@ function ceSameDowHintNotes(sched, grid) {
     if (!Object.prototype.hasOwnProperty.call(sched.byIso, iso)) continue;
     if (iso < grid.startIso || iso > grid.endIso) continue;
     if (sched.byIso[iso].dowWarnSermon) {
-      return ['같은 요일에 ' + (CE_SAME_DOW_MAX + 1) + '번 이상 걸리는 자리가 남았습니다. ' +
-        '한 사람은 한 달에 요일마다 한 번씩, 평일 다섯 번까지만 설 수 있어서 ' +
-        '명단 사람 수가 적거나 휴가가 몰리면 다 풀지 못합니다. ' +
+      return ['같은 요일 횟수(' + ceSameDowLimitText() + ')를 넘는 자리가 남았습니다. ' +
+        '명단 사람 수가 너무 적거나(1~2명) 휴가가 몰리면 다 풀지 못합니다. ' +
         '명단에 사람을 더 넣으면 풀립니다.'];
     }
   }
@@ -2391,7 +2402,7 @@ function ceWriteMonthSheet(year, month, grid, sched, cfg, rot) {
         sh.getRange(base, col).setNote(info.blankSermon ? '빈칸' : '휴일');
       }
 
-      // 설교자 줄 메모 (같은 요일은 한 달에 한 번 규칙)
+      // 설교자 줄 메모 (같은 요일 횟수 규칙: 월 1번, 다른 요일 2번)
       ceWriteNote(sh, base + 1, col, [info.dowNoteSermon, info.dowWarnSermon]);
       if (info.dowWarnSermon) {
         sh.getRange(base + 1, col).setBackground(CE_COLOR.WARN_BG);
@@ -2538,7 +2549,7 @@ var CE_RULES_COL = 5;
 var CE_RULES = [
   ['배정 규칙', '어떻게 돌아가나'],
   ['차례', '[로테이션] 탭 명단을 위에서 아래로 차례대로 돌립니다. 새 달은 지난달 표의 마지막 사람 다음부터 이어집니다.'],
-  ['설교', '평일은 [설교], 토요일은 [토요설교] 명단으로 돕니다. 같은 사람은 한 달에 같은 요일에 한 번만 — 겹치면 다음 날 설교자와 맞바꿉니다.'],
+  ['설교', '평일은 [설교], 토요일은 [토요설교] 명단으로 돕니다. 한 사람이 한 달에 월요일은 1번, 다른 요일은 2번까지만 — 넘치면 다음 날 설교자와 맞바꿉니다.'],
   ['기도 백업', '한 주에 두 명이 그 주 수요일·토요일을 함께 맡고, 다음 주에는 다음 두 명이 맡습니다. 그 주에 하루라도 못 서는 사람은 그 주를 건너뛰고 다음 주에 먼저 섭니다.'],
   ['현관안내', '한 주에 두 명. 그 주 기도 백업 두 사람과는 겹치지 않게 하고, 설교자와는 겹쳐도 됩니다.'],
   ['(하프)', '명단에서 이름 옆에 (하프) 를 붙이면 두 바퀴에 한 번, 첫 바퀴에만 섭니다.'],
