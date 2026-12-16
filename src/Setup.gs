@@ -30,6 +30,49 @@ var CE_SETTING_ROWS = [
      '기도 백업(토) 요일', '토요백업 요일', '토요찬양 요일'], true]
 ];
 
+/**
+ * [설정] 탭 오른쪽(E·F열)에 붙이는 '배정 규칙 한눈에 보기'.
+ * 설정 값(A~C열)과 떨어뜨려 두어야 설정 항목으로 읽히지 않습니다.
+ * 초기 설정을 누를 때마다 최신 내용으로 맞춥니다.
+ */
+var CE_RULES_COL = 5;
+var CE_RULES = [
+  ['배정 규칙', '어떻게 돌아가나'],
+  ['차례', '[로테이션] 탭 명단을 위에서 아래로 차례대로 돌립니다. 새 달은 지난달 표의 마지막 사람 다음부터 이어집니다.'],
+  ['설교', '평일은 [설교], 토요일은 [토요설교] 명단으로 돕니다. 같은 사람은 한 달에 같은 요일에 한 번만 — 겹치면 다음 날 설교자와 맞바꿉니다.'],
+  ['기도 백업', '한 주에 두 명이 그 주 수요일·토요일을 함께 맡고, 다음 주에는 다음 두 명이 맡습니다. 그 주에 하루라도 못 서는 사람은 그 주를 건너뛰고 다음 주에 먼저 섭니다.'],
+  ['현관안내', '한 주에 두 명. 그 주 기도 백업 두 사람과는 겹치지 않게 하고, 설교자와는 겹쳐도 됩니다.'],
+  ['(하프)', '명단에서 이름 옆에 (하프) 를 붙이면 두 바퀴에 한 번, 첫 바퀴에만 섭니다.'],
+  ['빠지는 사람', '[달력(예외자)] 날짜 아래 칸에 이름을 적으면 그날은 다음 사람이 서고, 빠진 사람 차례는 다음에 돌아옵니다. 김집사(설교) 처럼 적으면 그 역할에서만 빠집니다.'],
+  ['휴일', '달력에 [휴일] 이라고 적은 날은 설교자를 [휴일(설교)] 명단에서 채우고 기도 백업은 비웁니다. 현관안내는 [휴일(현관안내)] 라고 적은 주만 비웁니다.'],
+  ['빈칸', '달력에 [빈칸] 이라고 적은 날은 아무도 세우지 않고 칸을 비워 둡니다 (직접 입력).'],
+  ['표 색깔', '회색 = 앞뒤 달 날짜,  연한 빨강 = 휴일·빈칸,  진한 빨강 = 채우지 못한 칸 (메모에 이유).'],
+  ['다시 만들 때', '같은 달을 다시 만들면 손으로 고친 칸은 덮어씁니다. 이미 나눠 드린 달은 되도록 다시 만들지 마세요.']
+];
+
+/** 규칙 안내를 그립니다. 이미 최신이면 아무것도 하지 않고 false 를 돌려줍니다. */
+function ceWriteRulesGuide(sh) {
+  var n = CE_RULES.length;
+  var range = sh.getRange(1, CE_RULES_COL, n, 2);
+  var now = range.getValues();
+  var same = true;
+  for (var r = 0; r < n && same; r++) {
+    for (var c = 0; c < 2; c++) {
+      if (String(now[r][c] == null ? '' : now[r][c]) !== CE_RULES[r][c]) { same = false; break; }
+    }
+  }
+  if (same) return false;
+
+  range.setValues(CE_RULES).setWrap(true).setVerticalAlignment('top');
+  sh.getRange(1, CE_RULES_COL, 1, 2)
+    .setBackground(CE_COLOR.HEAD_BG).setFontColor('#ffffff').setFontWeight('bold');
+  sh.getRange(2, CE_RULES_COL, n - 1, 1).setFontWeight('bold').setBackground('#f3f3f3');
+  sh.setColumnWidth(CE_RULES_COL - 1, 24);       // D열은 띄우는 칸
+  sh.setColumnWidth(CE_RULES_COL, 110);
+  sh.setColumnWidth(CE_RULES_COL + 1, 560);
+  return true;
+}
+
 function ceSetupAll() {
   var created = [];
   var updated = [];
@@ -85,12 +128,16 @@ function ceUpgradeSettings() {
   var sh = ceSheet(CE_TAB.SETTINGS, false);
   if (!sh) return { added: [], renamed: [], refreshed: [] };
 
-  var lastRow = Math.max(sh.getLastRow(), 1);
   var rowOf = {};
-  var values = sh.getRange(1, 1, lastRow, 1).getValues();
+  var values = sh.getRange(1, 1, Math.max(sh.getLastRow(), 1), 1).getValues();
+  // 새 항목은 A열 마지막 항목 바로 아래에 붙입니다.
+  // (오른쪽 규칙 안내가 더 길어도 그 아래로 밀려나지 않게 A열만 봅니다.)
+  var lastRow = 1;
   for (var i = 0; i < values.length; i++) {
     var key = String(values[i][0] == null ? '' : values[i][0]).trim();
-    if (key && !rowOf[key]) rowOf[key] = i + 1;
+    if (!key) continue;
+    lastRow = i + 1;
+    if (!rowOf[key]) rowOf[key] = i + 1;
   }
 
   var added = [];
@@ -151,6 +198,9 @@ function ceUpgradeSettings() {
   // 합쳐서 필요 없어진 예전 줄은 지웁니다 (아래부터 지워야 줄 번호가 안 밀립니다).
   dropRows.sort(function (x, y) { return y - x; });
   for (var dr = 0; dr < dropRows.length; dr++) sh.deleteRow(dropRows[dr]);
+
+  // 오른쪽 '배정 규칙' 안내도 최신으로 맞춥니다.
+  if (ceWriteRulesGuide(sh)) refreshed.push('배정 규칙 안내');
 
   // 설명이 길어졌으니 읽을 수 있게 폭을 맞춰 둡니다.
   if (added.length || renamed.length || refreshed.length) {
@@ -276,6 +326,7 @@ function ceSetupSettings() {
   sh.setColumnWidth(2, 170);
   sh.setColumnWidth(3, 520);
   sh.getRange(1, 3, rows.length, 1).setWrap(true);
+  ceWriteRulesGuide(sh);
   return true;
 }
 

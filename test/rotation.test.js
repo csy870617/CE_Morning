@@ -674,6 +674,26 @@ test('격자보다 한 달 더 계산할 구간을 함께 알려 준다', () => 
   assert.strictEqual(R.ceMonthGrid(2028, 1).buildEndIso, '2028-02-29');    // 윤년
 });
 
+test('현관안내는 그 주 설교자와는 겹쳐도 된다 (기도 백업과만 피한다)', () => {
+  const cfg = { anchor: '2026-08-31', dawnDows: [1, 2, 3, 4, 5, 6], satDows: [6], backupDows: [3, 6] };
+  // 설교 명단과 현관안내 명단이 같은 사람들 - 그 주 설교자여도 현관안내에 그대로 선다
+  const rot = { sermon: ['가', '나', '다', '라', '마', '바', '사'], satSermon: ['토'],
+    backup: ['백1', '백2'], usher: ['가', '나'] };
+  const s = R.ceBuildSchedule(cfg, rot, [], '2026-09-30');
+  const wk = s.usherWeeks.filter(w => w.iso === '2026-09-02')[0];
+  assert.deepStrictEqual(wk.ushers, ['가', '나']);
+  const preachers = s.dawnDays.filter(d => R.ceWeekStart(d.iso) === '2026-08-31').map(d => d.preacher);
+  assert.ok(preachers.indexOf('가') >= 0 && preachers.indexOf('나') >= 0, preachers.join(','));
+  // 기도 백업과는 여전히 겹치지 않는다
+  const rot2 = Object.assign({}, rot, { usher: ['백1', '가', '백2', '나'] });
+  const s2 = R.ceBuildSchedule(cfg, rot2, [], '2026-09-30');
+  s2.usherWeeks.forEach(w => {
+    const b = s2.backupDays.filter(d => R.ceWeekStart(d.iso) === R.ceWeekStart(w.iso))
+      .reduce((a, d) => a.concat(d.backups), []);
+    w.ushers.forEach(n => assert.ok(b.indexOf(n) < 0, w.iso + ' ' + n));
+  });
+});
+
 /* ---------- 같은 요일 설교는 한 달에 한 번 ---------- */
 
 const DOW_CFG = {

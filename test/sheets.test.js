@@ -98,7 +98,7 @@ test('설정 탭에 새 항목이 다 들어간다', () => {
   assert.deepStrictEqual(plain(cfg.backupDows), [3, 6]);
   const set = ss.getSheetByName('설정');
   const keys = [];
-  for (let r = 2; r <= set.getLastRow(); r++) keys.push(String(set._get(r, 1)));
+  for (let r = 2; r <= set.getLastRow(); r++) if (set._get(r, 1)) keys.push(String(set._get(r, 1)));
   assert.deepStrictEqual(keys, ['로테이션 시작일', '새벽예배 요일', '토요 별도 요일', '기도 백업 요일']);
   assert.strictEqual(String(set._get(5, 2)), '수,토');
 });
@@ -2034,6 +2034,43 @@ test('바로 전 버전(기도 백업 수·토 따로) 시트를 올리면 하�
   // 머리글 메모도 열과 함께 옮겨 간다
   assert.ok(String(rot.notes.get('1,5') || '').indexOf('현관안내') >= 0 ||
     String(rot.notes.get('1,5') || '').length > 0, '현관안내 머리글 메모');
+});
+
+test('설정 탭 오른쪽에 배정 규칙을 한눈에 보여 준다', () => {
+  const { ctx, ss } = load();
+  ctx.ceSetupAll();
+  const set = ss.getSheetByName('설정');
+  assert.strictEqual(set._get(1, 5), '배정 규칙');
+  const rules = {};
+  for (let r = 2; r <= 20; r++) if (set._get(r, 5)) rules[set._get(r, 5)] = String(set._get(r, 6));
+  ['차례', '설교', '기도 백업', '현관안내', '(하프)', '빠지는 사람', '휴일', '빈칸'].forEach(k =>
+    assert.ok(rules[k], k + ' 규칙이 없다'));
+  assert.ok(rules['설교'].indexOf('같은 요일에 한 번만') >= 0, rules['설교']);
+  assert.ok(rules['현관안내'].indexOf('설교자와는 겹쳐도') >= 0, rules['현관안내']);
+  // 규칙 칸은 설정 항목으로 읽히지 않는다
+  const cfg = ctx.ceReadConfig();
+  assert.deepStrictEqual(plain(cfg.backupDows), [3, 6]);
+  assert.strictEqual(set._get(1, 4) || '', '', 'D열은 비워 띄운다');
+});
+
+test('예전 설정 탭에도 배정 규칙을 붙이고, 다시 눌러도 그대로다', () => {
+  const { ctx, ss } = oldVersionSheet();
+  ctx.ceMenuSetup();
+  const set = ss.getSheetByName('설정');
+  assert.strictEqual(set._get(1, 5), '배정 규칙');
+  assert.ok(ctx.__alerts.join('\n').indexOf('설명') >= 0);
+  // 규칙 안내가 설정 값을 밀어내지 않는다
+  assert.strictEqual(set._get(2, 1), '로테이션 시작일');
+  assert.strictEqual(set._get(2, 2), '2026-09-02');
+  // 새 항목이 생겨도 규칙 안내 아래가 아니라 설정 항목 바로 아래에 붙는다
+  for (let r = 2; r <= 5; r++) assert.ok(set._get(r, 1), r + '행 A열이 비었다');
+  assert.strictEqual(String(set._get(6, 1) || ''), '');
+  // 누가 규칙 문구를 지워도 다시 누르면 되살아난다
+  set._set(5, 6, '');
+  ctx.__alerts.length = 0;
+  ctx.ceMenuSetup();
+  assert.ok(String(set._get(5, 6)).length > 10);
+  assert.ok(ctx.__alerts.join('\n').indexOf('설명 1개를 최신 내용으로') >= 0, ctx.__alerts.join('\n'));
 });
 
 test('메뉴에는 배정표 만들기와 초기 설정 만들기만 있다', () => {
