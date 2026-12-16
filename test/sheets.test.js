@@ -1197,11 +1197,12 @@ test('체크박스로 창을 띄우던 트리거를 걷어낸다', () => {
   const ScriptApp = ctx.ScriptApp;
   ScriptApp.newTrigger('ceOnQtCheckbox').forSpreadsheet().onEdit().create();
   ScriptApp.newTrigger('다른것').forSpreadsheet().onEdit().create();
-  assert.strictEqual(ScriptApp.getUserTriggers().length, 2);
+  const edits = () => ScriptApp.getUserTriggers().filter(t => t.kind === 'edit');
+  assert.strictEqual(edits().length, 2);
 
   ctx.ceGenerateMonth(2026, 9);
 
-  const left = ScriptApp.getUserTriggers().map(t => t.getHandlerFunction());
+  const left = edits().map(t => t.getHandlerFunction());
   assert.deepStrictEqual(plain(left), ['다른것'], '우리 것만 지우고 남의 것은 둔다');
 });
 
@@ -2720,11 +2721,11 @@ test('달을 고르면 시트에 보내는 호출이 적고, 쓰는 도중에 �
   const d = findDayCell(cal, 15);
   cal._set(d.row, d.col, '설3');
   const moved = countCalls(() => pickMonth(ctx, ss, '2026-10'));
-  assert.ok(moved.calls <= 15, '달을 옮기는 데 ' + moved.calls + '번');
-  assert.strictEqual(moved.roundTrips, 0);
+  assert.ok(moved.calls <= 20, '달을 옮기는 데 ' + moved.calls + '번');
+  assert.strictEqual(moved.roundTrips, 1, '불러오는 중 안내를 내보낼 때 한 번만 기다린다');
   assert.ok(ss.toasts.slice(-1)[0].msg.indexOf('2026-10 달력을 불러왔습니다') >= 0);
   const back = countCalls(() => pickMonth(ctx, ss, '2026-09'));
-  assert.ok(back.calls <= 15, '돌아오는 데 ' + back.calls + '번');
+  assert.ok(back.calls <= 20, '돌아오는 데 ' + back.calls + '번');
   assert.strictEqual(cal._get(d.row, d.col), '설3', '적어 둔 이름이 다시 나온다');
 });
 
@@ -2813,6 +2814,147 @@ test('달력 탭을 지운 채로 배정표를 만들어도 그 달에 적어 �
   ctx.ceGenerateMonth(2026, 9);
   const stored = plain(ctx.ceReadStoredExceptions()).map(e => e.start + ' ' + e.name);
   assert.deepStrictEqual(stored, ['2026-09-15 설3']);
+});
+
+test('달을 고르면 그리는 동안 불러오는 중 안내가 먼저 보이고, 다 그리면 원래 안내로 돌아온다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceRenderCalendar(2026, 9);
+  const cal = ss.getSheetByName('달력(예외자)');
+  const seen = [];
+  ctx.SpreadsheetApp.onFlush = () => seen.push({ c1: String(cal._get(1, 3)), day1: String(cal._get(4, 3)) });
+  pickMonth(ctx, ss, '2026-10');
+  assert.strictEqual(seen.length, 1);
+  assert.ok(seen[0].c1.indexOf('2026-10 달력을 불러오는 중') >= 0, seen[0].c1);
+  assert.strictEqual(seen[0].day1, '1', '안내가 보일 때는 아직 9월 달력 (9/1 은 화요일)');
+  assert.ok(ss.toasts[ss.toasts.length - 2].msg.indexOf('불러오는 중') >= 0, '토스트도 먼저 띄운다');
+  assert.ok(String(cal._get(1, 3)).indexOf('◀ 이 칸을 눌러') === 0, '다 그리면 원래 안내');
+  assert.strictEqual(String(cal._get(4, 5)), '1', '10/1 은 목요일');
+
+  // 처음 그리거나 틀부터 다시 그릴 때도 안내를 먼저 보여 준다
+  seen.length = 0;
+  ss.getSheetByName('_달력저장')._set(1, 10, '');
+  pickMonth(ctx, ss, '2026-11');
+  assert.strictEqual(seen.length, 1);
+  assert.ok(seen[0].c1.indexOf('2026-11 달력을 불러오는 중') >= 0, seen[0].c1);
+  assert.ok(String(cal._get(1, 3)).indexOf('◀ 이 칸을 눌러') === 0);
+
+  // 그 뒤로는 다시 빠른 길로 간다 (안내 글이 틀 검사에 걸리지 않는다)
+  let frames = 0;
+  const orig = ctx.ceDrawCalendarFrame;
+  ctx.ceDrawCalendarFrame = (sh, t) => { frames++; return orig(sh, t); };
+  pickMonth(ctx, ss, '2026-12');
+  assert.strictEqual(frames, 0);
+  ctx.ceDrawCalendarFrame = orig;
+  ctx.SpreadsheetApp.onFlush = null;
+});
+
+test('메뉴(초기 설정)에서 달력을 그릴 때는 불러오는 중 안내를 쓰지 않는다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  let flushed = 0;
+  ctx.SpreadsheetApp.onFlush = () => { flushed++; };
+  ctx.ceRenderCalendar(2026, 10);
+  assert.strictEqual(flushed, 0);
+  ctx.SpreadsheetApp.onFlush = null;
+  assert.ok(String(ss.getSheetByName('달력(예외자)')._get(1, 3)).indexOf('◀ 이 칸을 눌러') === 0);
+});
+
+/* ---- 이름 체크 1분 뒤 저절로 풀기 ---- */
+
+function checkName(ctx, sh, nth) {
+  const key = Array.from(sh.checkboxes).sort()[nth || 0];
+  const [row, col] = key.split(',').map(Number);
+  sh._set(row, col, true);
+  ctx.onEdit({ range: sh.getRange(row, col), value: 'TRUE' });
+  return { row, col };
+}
+function withClock(ctx) {
+  const clock = { now: 1000000 };
+  ctx.ceNowMs = () => clock.now;
+  ctx.Utilities.slept.length = 0;
+  ctx.Utilities.onSleep = ms => { clock.now += ms; };
+  return clock;
+}
+
+test('초기 설정은 1분마다 도는 시간 트리거를 하나만 걸고, 배정표 만들기도 없으면 건다', () => {
+  const { ctx } = prepared(fullRotations());
+  const mine = () => ctx.ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'ceAutoUncheckNames');
+  assert.strictEqual(mine().length, 1);
+  assert.strictEqual(mine()[0].kind, 'time');
+  assert.strictEqual(mine()[0].every, 1);
+  const again = ctx.ceSetupAll();
+  assert.strictEqual(mine().length, 1, '겹쳐 걸지 않는다');
+  assert.ok(!plain(again.updated).some(u => u.indexOf('1분') >= 0), '이미 걸려 있으면 알리지 않는다');
+  ctx.ScriptApp.deleteTrigger(mine()[0]);
+  ctx.ceGenerateMonth(2026, 9);
+  assert.strictEqual(mine().length, 1);
+});
+
+test('체크한 지 1분이 지나면 시간 트리거가 체크를 풀고, 그 전에는 그대로 둔다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceGenerateMonth(2026, 9);
+  const sh = ss.getSheetByName('2026-09');
+  const clock = withClock(ctx);
+  const c = checkName(ctx, sh);
+  assert.ok(ctx.PropertiesService.getDocumentProperties().getProperty('cePick|2026-09'));
+
+  clock.now += 30 * 1000;
+  assert.strictEqual(ctx.ceAutoUncheckNames(), 0);
+  assert.strictEqual(sh._get(c.row, c.col), true, '30초 뒤에는 그대로');
+  assert.strictEqual(ctx.Utilities.slept.length, 0, '30초나 남았으면 기다리지 않고 다음 차례로 넘긴다');
+
+  clock.now += 31 * 1000;
+  assert.strictEqual(ctx.ceAutoUncheckNames(), 1);
+  assert.strictEqual(sh._get(c.row, c.col), false, '1분 뒤에는 풀린다');
+  assert.strictEqual(ctx.PropertiesService.getDocumentProperties().getProperty('cePick|2026-09'), null);
+});
+
+test('1분까지 조금 남았으면 기다렸다가 1분이 되는 때 바로 푼다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceGenerateMonth(2026, 9);
+  const sh = ss.getSheetByName('2026-09');
+  const clock = withClock(ctx);
+  const c = checkName(ctx, sh);
+  clock.now += 45 * 1000;
+  assert.strictEqual(ctx.ceAutoUncheckNames(), 1);
+  assert.deepStrictEqual(plain(ctx.Utilities.slept), [15 * 1000]);
+  assert.strictEqual(sh._get(c.row, c.col), false);
+});
+
+test('기다리는 사이에 다른 이름을 새로 체크하면 그 체크는 풀지 않는다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceGenerateMonth(2026, 9);
+  const sh = ss.getSheetByName('2026-09');
+  const clock = withClock(ctx);
+  checkName(ctx, sh, 0);
+  clock.now += 50 * 1000;
+  let second = null;
+  ctx.Utilities.onSleep = ms => { second = checkName(ctx, sh, 1); clock.now += ms; };
+  assert.strictEqual(ctx.ceAutoUncheckNames(), 0);
+  assert.strictEqual(sh._get(second.row, second.col), true, '방금 체크한 이름은 그대로');
+  ctx.Utilities.onSleep = ms => { clock.now += ms; };
+  clock.now += 60 * 1000;
+  assert.strictEqual(ctx.ceAutoUncheckNames(), 1);
+  assert.strictEqual(sh._get(second.row, second.col), false);
+});
+
+test('체크한 것이 없으면 시간 트리거는 시트를 열어 보지 않는다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceGenerateMonth(2026, 9);
+  withClock(ctx);
+  const used = countCalls(() => ctx.ceAutoUncheckNames());
+  assert.strictEqual(used.calls, 0);
+});
+
+test('체크해 둔 표를 지웠으면 적어 둔 시각만 치운다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceGenerateMonth(2026, 9);
+  const sh = ss.getSheetByName('2026-09');
+  const clock = withClock(ctx);
+  checkName(ctx, sh);
+  ss.deleteSheet(sh);
+  clock.now += 70 * 1000;
+  assert.strictEqual(ctx.ceAutoUncheckNames(), 0);
+  assert.strictEqual(ctx.PropertiesService.getDocumentProperties().getProperty('cePick|2026-09'), null);
 });
 
 console.log('\n' + passed + ' passed');

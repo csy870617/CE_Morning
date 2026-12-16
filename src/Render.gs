@@ -67,6 +67,11 @@ function ceGenerateMonth(year, month, opts) {
   } catch (err) {
     // 못 지워도 배정은 그대로 됩니다.
   }
+  try {
+    ceEnsureUncheckTrigger();     // 이름 체크를 1분 뒤 푸는 시간 트리거 (없을 때만 겁니다)
+  } catch (err) {
+    // 못 걸어도 배정은 그대로 됩니다. 체크가 저절로 풀리지 않을 뿐입니다.
+  }
   ceSaveCalendar();               // 달력에 적어만 두고 아직 안 넘긴 내용까지 반영
 
   // 한 번 만드는 동안 같은 시트를 여러 번 읽지 않도록 읽은 것을 잠깐 모아 둡니다.
@@ -1100,7 +1105,7 @@ function ceWriteNamePicker(sh, startRow, totalCols, grid, sched, cfg) {
   if (!names.length) return startRow - 1;
 
   sh.getRange(startRow, 1, 1, totalCols).merge()
-    .setValue('이름을 체크하면 그 사람 칸이 표시됩니다 — 설교는 노랑, 기도 백업은 하늘색, 현관안내는 연한 초록.')
+    .setValue('이름을 체크하면 그 사람 칸이 표시됩니다 — 설교는 노랑, 기도 백업은 하늘색, 현관안내는 연한 초록. 1분 뒤 풀립니다.')
     .setFontSize(9).setFontColor('#666666');
 
   var perLine = CE_OUT.COLS;                 // 표 너비에 맞춰 한 줄에 6명씩

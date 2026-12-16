@@ -305,6 +305,13 @@ function makeContext() {
       console,
       SpreadsheetApp: {
         getActiveSpreadsheet: () => ss,
+        /* 쌓인 쓰기를 화면에 내보냅니다. 테스트는 onFlush 로 그 순간 화면을 들여다봅니다. */
+        flush() {
+          apiStats.calls++;
+          if (apiStats.pendingWrites) apiStats.roundTrips++;
+          apiStats.pendingWrites = false;
+          if (globalsRef.SpreadsheetApp.onFlush) globalsRef.SpreadsheetApp.onFlush();
+        },
         newDataValidation: () => {
           let values = null;
           const builder = {
@@ -372,16 +379,31 @@ function makeContext() {
           const i = list.indexOf(t);
           if (i >= 0) list.splice(i, 1);
         },
+        getProjectTriggers() { return globalsRef.ScriptApp._triggers.slice(); },
         newTrigger(fn) {
-          const t = { fn, getHandlerFunction: () => fn };
+          const t = { fn, kind: null, every: null, getHandlerFunction: () => fn };
           const builder = {
-            forSpreadsheet() { return builder; },
+            forSpreadsheet() { t.kind = 'edit'; return builder; },
             onEdit() { return builder; },
+            timeBased() { t.kind = 'time'; return builder; },
+            everyMinutes(n) { t.every = n; return builder; },
             create() { globalsRef.ScriptApp._triggers.push(t); return t; }
           };
           return builder;
         }
       },
+      /* 문서 속성. 테스트에서 들여다볼 수 있게 맵을 그대로 둡니다. */
+      PropertiesService: (() => {
+        const store = new Map();
+        const docProps = {
+          _map: store,
+          getProperties() { const o = {}; for (const [k, v] of store) o[k] = v; return o; },
+          getProperty(k) { return store.has(k) ? store.get(k) : null; },
+          setProperty(k, v) { store.set(k, String(v)); return docProps; },
+          deleteProperty(k) { store.delete(k); return docProps; }
+        };
+        return { getDocumentProperties: () => docProps };
+      })(),
       HtmlService: {
         createHtmlOutput(html) {
           const o = { html, width: 0, height: 0, setWidth(w) { o.width = w; return o; }, setHeight(h) { o.height = h; return o; } };
@@ -389,6 +411,9 @@ function makeContext() {
         }
       },
       Utilities: {
+        /* 기다린 시간만 적어 둡니다. 테스트는 이 값으로 시계를 앞으로 돌립니다. */
+        slept: [],
+        sleep(ms) { globalsRef.Utilities.slept.push(ms); if (globalsRef.Utilities.onSleep) globalsRef.Utilities.onSleep(ms); },
         formatDate(d, tz, fmt) {
           const p = n => String(n).padStart(2, '0');
           const iso = `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}`;

@@ -48,7 +48,8 @@ function ceOnCalendarMonthPick(e) {
     return;
   }
   try {
-    ceRenderCalendar(ym.year, ym.month);
+    ss.toast(ceFormatYearMonth(ym.year, ym.month) + ' 달력을 불러오는 중입니다… 잠시만 기다려 주세요.', '달력', 30);
+    ceRenderCalendar(ym.year, ym.month, { loading: true });
     ss.toast(ceFormatYearMonth(ym.year, ym.month) + ' 달력을 불러왔습니다.', '달력', 5);
   } catch (err) {
     ss.toast('달력을 그리지 못했습니다: ' + err.message, '달력', 8);
@@ -81,6 +82,95 @@ function ceOnNamePick(e, sh) {
       if (values[r][c] === true) sh.getRange(r + 1, c + 1).setValue(false);
     }
   }
+  ceRememberPick(sh.getName());
+}
+
+/* ------------------------------------------------------------------ */
+/* 이름 체크 1분 뒤 저절로 풀기                                          */
+/*                                                                     */
+/* 편집 때 도는 onEdit 은 트리거를 만들 수 없어서, 체크한 시각만 적어 두고   */
+/* 1분마다 도는 시간 트리거(ceAutoUncheckNames)가 1분 지난 체크를 풉니다.    */
+/* 시간 트리거는 [초기 설정] 이나 [배정표 만들기] 를 누를 때 걸립니다.        */
+/* ------------------------------------------------------------------ */
+
+var CE_PICK_HOLD_MS = 60 * 1000;      // 체크가 살아 있는 시간
+var CE_PICK_WAIT_MAX_MS = 25 * 1000;  // 1분이 되기까지 이만큼 이하로 남았으면 기다렸다가 바로 풉니다
+var CE_PICK_KEY = 'cePick|';          // 문서 속성 이름: cePick|2026-09 = 체크한 시각(ms)
+var CE_UNCHECK_FN = 'ceAutoUncheckNames';
+
+function ceNowMs() {
+  return new Date().getTime();
+}
+
+/** 그 표에서 방금 체크했다고 적어 둡니다. 못 적어도 체크는 그대로 됩니다. */
+function ceRememberPick(sheetName) {
+  try {
+    PropertiesService.getDocumentProperties().setProperty(CE_PICK_KEY + sheetName, String(ceNowMs()));
+  } catch (err) {
+    // 자동으로 풀리지 않을 뿐, 체크는 그대로 씁니다.
+  }
+}
+
+/** 표에 켜져 있는 체크를 모두 풉니다. 푼 개수를 돌려줍니다. */
+function ceUncheckAll(sh) {
+  var lastRow = sh.getLastRow();
+  var lastCol = sh.getLastColumn();
+  if (lastRow < 1 || lastCol < 1) return 0;
+  var values = sh.getRange(1, 1, lastRow, lastCol).getValues();
+  var n = 0;
+  for (var r = 0; r < values.length; r++) {
+    for (var c = 0; c < values[r].length; c++) {
+      if (values[r][c] === true) {
+        sh.getRange(r + 1, c + 1).setValue(false);
+        n++;
+      }
+    }
+  }
+  return n;
+}
+
+/**
+ * 1분마다 시간 트리거로 불립니다. 체크한 지 1분이 지난 표의 체크를 풉니다.
+ * 적어 둔 것이 없으면 시트는 열어 보지도 않고 바로 끝납니다.
+ * 시간 트리거는 정확히 몇 초에 돌지 정할 수 없어서, 1분까지 조금 남았으면 그만큼 기다렸다 풉니다.
+ */
+function ceAutoUncheckNames() {
+  var props = PropertiesService.getDocumentProperties();
+  var all = props.getProperties();
+  var keys = Object.keys(all).filter(function (k) { return k.indexOf(CE_PICK_KEY) === 0; });
+  if (!keys.length) return 0;
+
+  var now = ceNowMs();
+  var wait = 0;
+  keys.forEach(function (k) {
+    var left = CE_PICK_HOLD_MS - (now - Number(all[k]));
+    if (left > 0 && left <= CE_PICK_WAIT_MAX_MS) wait = Math.max(wait, left);
+  });
+  if (wait > 0) Utilities.sleep(wait);
+
+  var ss = ceSS();
+  var undone = 0;
+  keys.forEach(function (k) {
+    // 기다리는 사이에 다른 이름을 새로 체크했을 수 있으므로 시각을 다시 봅니다.
+    var stamp = props.getProperty(k);
+    if (!stamp) return;
+    var at = Number(stamp);
+    if (!isNaN(at) && ceNowMs() - at < CE_PICK_HOLD_MS) return;
+    var sh = ss.getSheetByName(k.substring(CE_PICK_KEY.length));
+    if (sh) undone += ceUncheckAll(sh);
+    if (props.getProperty(k) === stamp) props.deleteProperty(k);
+  });
+  return undone;
+}
+
+/** 1분마다 도는 시간 트리거를 걸어 둡니다. 새로 걸었으면 true. */
+function ceEnsureUncheckTrigger() {
+  var list = ScriptApp.getProjectTriggers();
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].getHandlerFunction() === CE_UNCHECK_FN) return false;
+  }
+  ScriptApp.newTrigger(CE_UNCHECK_FN).timeBased().everyMinutes(1).create();
+  return true;
 }
 
 function ceMenuSetup() {

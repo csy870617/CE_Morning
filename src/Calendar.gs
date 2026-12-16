@@ -30,6 +30,13 @@ var CE_CAL_LAYOUT = '달력틀 2';
 var CE_CAL_PICK_TEXT = '◀ 이 칸을 눌러 달을 고르세요. 고르는 즉시 그 달 달력이 나옵니다. 적어 두신 내용은 달마다 남습니다.';
 var CE_CAL_HEADERS = ['일', '월', '화', '수', '목', '금', '토'];
 var CE_CAL_DATE_BG = '#f3f3f3';
+var CE_CAL_NOTE_COLOR = '#666666';
+var CE_CAL_LOADING_COLOR = '#cc0000';
+
+/** 달력을 그리는 동안 연월 옆 안내 칸에 보이는 글 */
+function ceCalendarLoadingText(ym) {
+  return '⏳ ' + ym + ' 달력을 불러오는 중입니다… 잠시만 기다려 주세요.';
+}
 
 /* 달력 위 설명. 한 줄에 하나씩, 짧게. */
 var CE_CAL_HELP = [
@@ -230,7 +237,7 @@ function ceCalendarFrameOk(grid) {
  * 달력 틀을 처음부터 그립니다. 처음 만들 때나 틀이 흐트러졌을 때만 부릅니다.
  * 날짜 칸이 들어갈 6주 자리의 글씨 굵기·줄바꿈·높이도 여기서 한 번에 정해 둡니다.
  */
-function ceDrawCalendarFrame(sh) {
+function ceDrawCalendarFrame(sh, loadingText) {
   sh.clear();
   sh.clearNotes();
   // 예전 달력은 달마다 병합이 달랐으므로 먼저 풉니다.
@@ -242,8 +249,9 @@ function ceDrawCalendarFrame(sh) {
   ceEnsureCalendarDropdown();
 
   sh.getRange(CE_CAL.YM_ROW, 3, 1, 5).merge()
-    .setValue(CE_CAL_PICK_TEXT)
-    .setFontColor('#666666');
+    .setValue(loadingText || CE_CAL_PICK_TEXT)
+    .setFontColor(loadingText ? CE_CAL_LOADING_COLOR : CE_CAL_NOTE_COLOR);
+  if (loadingText) SpreadsheetApp.flush();   // 틀을 처음 그릴 때는 오래 걸리므로 안내부터 보여 줍니다
 
   sh.setRowHeight(2, 58);
   sh.getRange(2, 1, 1, CE_CAL.COLS).merge()
@@ -312,7 +320,8 @@ function ceDrawCalendarWeeks(sh, weeks, byIso) {
  * 빨리 뜨도록, 읽기는 맨 앞에서 두 번(저장 탭·달력 탭)으로 끝내고
  * 쓰기는 날짜 칸을 통째로 몇 번에 나눠 씁니다. 틀은 처음이거나 흐트러졌을 때만 다시 그립니다.
  */
-function ceRenderCalendar(year, month) {
+function ceRenderCalendar(year, month, opts) {
+  opts = opts || {};
   var sh = ceSheet(CE_TAB.CALENDAR, false);
   var created = !sh;
   if (created) sh = ceSheet(CE_TAB.CALENDAR, true);
@@ -327,9 +336,15 @@ function ceRenderCalendar(year, month) {
   // 반쯤 그린 달력이 그 전 달 내용으로 저장되어 그 달 기록이 지워지는 일을 막습니다.
   ceStoreClearShownMonth(storeSh);
 
-  if (!frameOk) ceDrawCalendarFrame(sh);
-
   var ym = ceFormatYearMonth(year, month);
+  // 달을 고른 분께 그리는 동안 '불러오는 중' 이 보이도록, 안내 칸에 먼저 적어 화면에 내보냅니다.
+  var loading = opts.loading ? ceCalendarLoadingText(ym) : '';
+  if (loading && frameOk) {
+    sh.getRange(CE_CAL.YM_ROW, 3).setValue(loading).setFontColor(CE_CAL_LOADING_COLOR);
+    SpreadsheetApp.flush();
+  }
+  if (!frameOk) ceDrawCalendarFrame(sh, loading);
+
   if (!frameOk || String(grid[CE_CAL.YM_ROW - 1][CE_CAL.YM_COL - 1]) !== ym) {
     sh.getRange(CE_CAL.YM_ROW, CE_CAL.YM_COL).setValue(ym);
   }
@@ -342,6 +357,9 @@ function ceRenderCalendar(year, month) {
   }
   ceDrawCalendarWeeks(sh, ceCalendarWeeks(year, month), byIso);
 
+  if (loading) {
+    sh.getRange(CE_CAL.YM_ROW, 3).setValue(CE_CAL_PICK_TEXT).setFontColor(CE_CAL_NOTE_COLOR);
+  }
   if (!frameOk) ceStoreSetLayout(storeSh, CE_CAL_LAYOUT);
   ceStoreSetShownMonth(year, month, storeSh);
   return sh;

@@ -103,6 +103,12 @@ function ceSetupAll() {
   }
   ceOrderTabs(null);
 
+  try {
+    if (ceEnsureUncheckTrigger()) updated.push('이름 체크: 1분이 지나면 저절로 풀리도록 켰습니다');
+  } catch (err) {
+    updated.push('이름 체크를 저절로 풀리게 하지 못했습니다 (' + err.message + ')');
+  }
+
   return { created: created, updated: updated, renamed: renamed };
 }
 

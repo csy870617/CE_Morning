@@ -1576,6 +1576,13 @@ var CE_CAL_LAYOUT = '달력틀 2';
 var CE_CAL_PICK_TEXT = '◀ 이 칸을 눌러 달을 고르세요. 고르는 즉시 그 달 달력이 나옵니다. 적어 두신 내용은 달마다 남습니다.';
 var CE_CAL_HEADERS = ['일', '월', '화', '수', '목', '금', '토'];
 var CE_CAL_DATE_BG = '#f3f3f3';
+var CE_CAL_NOTE_COLOR = '#666666';
+var CE_CAL_LOADING_COLOR = '#cc0000';
+
+/** 달력을 그리는 동안 연월 옆 안내 칸에 보이는 글 */
+function ceCalendarLoadingText(ym) {
+  return '⏳ ' + ym + ' 달력을 불러오는 중입니다… 잠시만 기다려 주세요.';
+}
 
 /* 달력 위 설명. 한 줄에 하나씩, 짧게. */
 var CE_CAL_HELP = [
@@ -1776,7 +1783,7 @@ function ceCalendarFrameOk(grid) {
  * 달력 틀을 처음부터 그립니다. 처음 만들 때나 틀이 흐트러졌을 때만 부릅니다.
  * 날짜 칸이 들어갈 6주 자리의 글씨 굵기·줄바꿈·높이도 여기서 한 번에 정해 둡니다.
  */
-function ceDrawCalendarFrame(sh) {
+function ceDrawCalendarFrame(sh, loadingText) {
   sh.clear();
   sh.clearNotes();
   // 예전 달력은 달마다 병합이 달랐으므로 먼저 풉니다.
@@ -1788,8 +1795,9 @@ function ceDrawCalendarFrame(sh) {
   ceEnsureCalendarDropdown();
 
   sh.getRange(CE_CAL.YM_ROW, 3, 1, 5).merge()
-    .setValue(CE_CAL_PICK_TEXT)
-    .setFontColor('#666666');
+    .setValue(loadingText || CE_CAL_PICK_TEXT)
+    .setFontColor(loadingText ? CE_CAL_LOADING_COLOR : CE_CAL_NOTE_COLOR);
+  if (loadingText) SpreadsheetApp.flush();   // 틀을 처음 그릴 때는 오래 걸리므로 안내부터 보여 줍니다
 
   sh.setRowHeight(2, 58);
   sh.getRange(2, 1, 1, CE_CAL.COLS).merge()
@@ -1858,7 +1866,8 @@ function ceDrawCalendarWeeks(sh, weeks, byIso) {
  * 빨리 뜨도록, 읽기는 맨 앞에서 두 번(저장 탭·달력 탭)으로 끝내고
  * 쓰기는 날짜 칸을 통째로 몇 번에 나눠 씁니다. 틀은 처음이거나 흐트러졌을 때만 다시 그립니다.
  */
-function ceRenderCalendar(year, month) {
+function ceRenderCalendar(year, month, opts) {
+  opts = opts || {};
   var sh = ceSheet(CE_TAB.CALENDAR, false);
   var created = !sh;
   if (created) sh = ceSheet(CE_TAB.CALENDAR, true);
@@ -1873,9 +1882,15 @@ function ceRenderCalendar(year, month) {
   // 반쯤 그린 달력이 그 전 달 내용으로 저장되어 그 달 기록이 지워지는 일을 막습니다.
   ceStoreClearShownMonth(storeSh);
 
-  if (!frameOk) ceDrawCalendarFrame(sh);
-
   var ym = ceFormatYearMonth(year, month);
+  // 달을 고른 분께 그리는 동안 '불러오는 중' 이 보이도록, 안내 칸에 먼저 적어 화면에 내보냅니다.
+  var loading = opts.loading ? ceCalendarLoadingText(ym) : '';
+  if (loading && frameOk) {
+    sh.getRange(CE_CAL.YM_ROW, 3).setValue(loading).setFontColor(CE_CAL_LOADING_COLOR);
+    SpreadsheetApp.flush();
+  }
+  if (!frameOk) ceDrawCalendarFrame(sh, loading);
+
   if (!frameOk || String(grid[CE_CAL.YM_ROW - 1][CE_CAL.YM_COL - 1]) !== ym) {
     sh.getRange(CE_CAL.YM_ROW, CE_CAL.YM_COL).setValue(ym);
   }
@@ -1888,6 +1903,9 @@ function ceRenderCalendar(year, month) {
   }
   ceDrawCalendarWeeks(sh, ceCalendarWeeks(year, month), byIso);
 
+  if (loading) {
+    sh.getRange(CE_CAL.YM_ROW, 3).setValue(CE_CAL_PICK_TEXT).setFontColor(CE_CAL_NOTE_COLOR);
+  }
   if (!frameOk) ceStoreSetLayout(storeSh, CE_CAL_LAYOUT);
   ceStoreSetShownMonth(year, month, storeSh);
   return sh;
@@ -1963,6 +1981,11 @@ function ceGenerateMonth(year, month, opts) {
     ceRemoveQtTrigger();          // 이제 쓰지 않는 편집 트리거를 걷어냅니다
   } catch (err) {
     // 못 지워도 배정은 그대로 됩니다.
+  }
+  try {
+    ceEnsureUncheckTrigger();     // 이름 체크를 1분 뒤 푸는 시간 트리거 (없을 때만 겁니다)
+  } catch (err) {
+    // 못 걸어도 배정은 그대로 됩니다. 체크가 저절로 풀리지 않을 뿐입니다.
   }
   ceSaveCalendar();               // 달력에 적어만 두고 아직 안 넘긴 내용까지 반영
 
@@ -2997,7 +3020,7 @@ function ceWriteNamePicker(sh, startRow, totalCols, grid, sched, cfg) {
   if (!names.length) return startRow - 1;
 
   sh.getRange(startRow, 1, 1, totalCols).merge()
-    .setValue('이름을 체크하면 그 사람 칸이 표시됩니다 — 설교는 노랑, 기도 백업은 하늘색, 현관안내는 연한 초록.')
+    .setValue('이름을 체크하면 그 사람 칸이 표시됩니다 — 설교는 노랑, 기도 백업은 하늘색, 현관안내는 연한 초록. 1분 뒤 풀립니다.')
     .setFontSize(9).setFontColor('#666666');
 
   var perLine = CE_OUT.COLS;                 // 표 너비에 맞춰 한 줄에 6명씩
@@ -3425,6 +3448,12 @@ function ceSetupAll() {
   }
   ceOrderTabs(null);
 
+  try {
+    if (ceEnsureUncheckTrigger()) updated.push('이름 체크: 1분이 지나면 저절로 풀리도록 켰습니다');
+  } catch (err) {
+    updated.push('이름 체크를 저절로 풀리게 하지 못했습니다 (' + err.message + ')');
+  }
+
   return { created: created, updated: updated, renamed: renamed };
 }
 
@@ -3743,7 +3772,8 @@ function ceOnCalendarMonthPick(e) {
     return;
   }
   try {
-    ceRenderCalendar(ym.year, ym.month);
+    ss.toast(ceFormatYearMonth(ym.year, ym.month) + ' 달력을 불러오는 중입니다… 잠시만 기다려 주세요.', '달력', 30);
+    ceRenderCalendar(ym.year, ym.month, { loading: true });
     ss.toast(ceFormatYearMonth(ym.year, ym.month) + ' 달력을 불러왔습니다.', '달력', 5);
   } catch (err) {
     ss.toast('달력을 그리지 못했습니다: ' + err.message, '달력', 8);
@@ -3776,6 +3806,95 @@ function ceOnNamePick(e, sh) {
       if (values[r][c] === true) sh.getRange(r + 1, c + 1).setValue(false);
     }
   }
+  ceRememberPick(sh.getName());
+}
+
+/* ------------------------------------------------------------------ */
+/* 이름 체크 1분 뒤 저절로 풀기                                          */
+/*                                                                     */
+/* 편집 때 도는 onEdit 은 트리거를 만들 수 없어서, 체크한 시각만 적어 두고   */
+/* 1분마다 도는 시간 트리거(ceAutoUncheckNames)가 1분 지난 체크를 풉니다.    */
+/* 시간 트리거는 [초기 설정] 이나 [배정표 만들기] 를 누를 때 걸립니다.        */
+/* ------------------------------------------------------------------ */
+
+var CE_PICK_HOLD_MS = 60 * 1000;      // 체크가 살아 있는 시간
+var CE_PICK_WAIT_MAX_MS = 25 * 1000;  // 1분이 되기까지 이만큼 이하로 남았으면 기다렸다가 바로 풉니다
+var CE_PICK_KEY = 'cePick|';          // 문서 속성 이름: cePick|2026-09 = 체크한 시각(ms)
+var CE_UNCHECK_FN = 'ceAutoUncheckNames';
+
+function ceNowMs() {
+  return new Date().getTime();
+}
+
+/** 그 표에서 방금 체크했다고 적어 둡니다. 못 적어도 체크는 그대로 됩니다. */
+function ceRememberPick(sheetName) {
+  try {
+    PropertiesService.getDocumentProperties().setProperty(CE_PICK_KEY + sheetName, String(ceNowMs()));
+  } catch (err) {
+    // 자동으로 풀리지 않을 뿐, 체크는 그대로 씁니다.
+  }
+}
+
+/** 표에 켜져 있는 체크를 모두 풉니다. 푼 개수를 돌려줍니다. */
+function ceUncheckAll(sh) {
+  var lastRow = sh.getLastRow();
+  var lastCol = sh.getLastColumn();
+  if (lastRow < 1 || lastCol < 1) return 0;
+  var values = sh.getRange(1, 1, lastRow, lastCol).getValues();
+  var n = 0;
+  for (var r = 0; r < values.length; r++) {
+    for (var c = 0; c < values[r].length; c++) {
+      if (values[r][c] === true) {
+        sh.getRange(r + 1, c + 1).setValue(false);
+        n++;
+      }
+    }
+  }
+  return n;
+}
+
+/**
+ * 1분마다 시간 트리거로 불립니다. 체크한 지 1분이 지난 표의 체크를 풉니다.
+ * 적어 둔 것이 없으면 시트는 열어 보지도 않고 바로 끝납니다.
+ * 시간 트리거는 정확히 몇 초에 돌지 정할 수 없어서, 1분까지 조금 남았으면 그만큼 기다렸다 풉니다.
+ */
+function ceAutoUncheckNames() {
+  var props = PropertiesService.getDocumentProperties();
+  var all = props.getProperties();
+  var keys = Object.keys(all).filter(function (k) { return k.indexOf(CE_PICK_KEY) === 0; });
+  if (!keys.length) return 0;
+
+  var now = ceNowMs();
+  var wait = 0;
+  keys.forEach(function (k) {
+    var left = CE_PICK_HOLD_MS - (now - Number(all[k]));
+    if (left > 0 && left <= CE_PICK_WAIT_MAX_MS) wait = Math.max(wait, left);
+  });
+  if (wait > 0) Utilities.sleep(wait);
+
+  var ss = ceSS();
+  var undone = 0;
+  keys.forEach(function (k) {
+    // 기다리는 사이에 다른 이름을 새로 체크했을 수 있으므로 시각을 다시 봅니다.
+    var stamp = props.getProperty(k);
+    if (!stamp) return;
+    var at = Number(stamp);
+    if (!isNaN(at) && ceNowMs() - at < CE_PICK_HOLD_MS) return;
+    var sh = ss.getSheetByName(k.substring(CE_PICK_KEY.length));
+    if (sh) undone += ceUncheckAll(sh);
+    if (props.getProperty(k) === stamp) props.deleteProperty(k);
+  });
+  return undone;
+}
+
+/** 1분마다 도는 시간 트리거를 걸어 둡니다. 새로 걸었으면 true. */
+function ceEnsureUncheckTrigger() {
+  var list = ScriptApp.getProjectTriggers();
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].getHandlerFunction() === CE_UNCHECK_FN) return false;
+  }
+  ScriptApp.newTrigger(CE_UNCHECK_FN).timeBased().everyMinutes(1).create();
+  return true;
 }
 
 function ceMenuSetup() {
