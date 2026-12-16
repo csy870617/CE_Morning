@@ -259,7 +259,12 @@ var CE_SAME_DOW_FIELDS = {
 /**
  * 같은 사람이 그 달 같은 요일에 CE_SAME_DOW_MAX 번을 넘겨 설교하게 되면
  * (지금은 한 번: 같은 요일 두 번째부터) 다른 요일 설교자와 순서를 바꿉니다.
- * 바꿀 상대는 바로 다음 평일부터 찾고, 뒤에 없으면 앞쪽을 거슬러 찾습니다.
+ *
+ * 1) 먼저 바로 다음 평일과 바꿉니다. 그 때문에 옮겨 간 사람이 다음 날 요일에서
+ *    겹치게 되면, 다음 날을 볼 때 같은 규칙으로 또 그다음 날과 바꿉니다.
+ *    (데려오는 사람이 이 자리에서 겹치거나 휴가라 바꿀 수 없을 때만 1을 건너뜁니다.)
+ * 2) 1이 안 되면 양쪽 다 겹치지 않는 가장 가까운 뒷날,
+ * 3) 그래도 없으면 앞쪽을 거슬러 찾습니다.
  *
  * 평일(월~금)끼리만 봅니다. 토요일은 명단이 따로 돌고 그 묶음 안에는
  * 토요일밖에 없어서, 순서를 어떻게 바꿔도 요일이 달라지지 않습니다.
@@ -299,7 +304,8 @@ function ceEnforceSameDowLimit(days, field, role, exceptions) {
       continue;
     }
 
-    var b = ceFindSameDowSwap(days, i, 1, tally, field, role, exceptions) ||
+    var b = ceNextDaySwap(days, i, tally, field, role, exceptions) ||
+            ceFindSameDowSwap(days, i, 1, tally, field, role, exceptions) ||
             ceFindSameDowSwap(days, i, -1, tally, field, role, exceptions);
     if (b) {
       // 이미 지나온 날과 바꾸면, 그날 남겨 둔 횟수도 새 사람 것으로 고칩니다.
@@ -317,8 +323,10 @@ function ceEnforceSameDowLimit(days, field, role, exceptions) {
 
       var day = CE_DOW_NAMES[a.dow] + '요일';
       var over = ceSameDowOver();
-      a[spec.note] = day + ' ' + spec.label + spec.is + ' ' + over + '라 ' + b.iso + ' 과 순서 바꿈';
-      b[spec.note] = a.iso + ' 과 순서 바꿈 (' + day + ' ' + spec.label + ' ' + over + ')';
+      a[spec.note] = ceJoinNote(a[spec.note],
+        day + ' ' + spec.label + spec.is + ' ' + over + '라 ' + b.iso + ' 과 순서 바꿈');
+      b[spec.note] = ceJoinNote(b[spec.note],
+        a.iso + ' 과 순서 바꿈 (' + day + ' ' + spec.label + ' ' + over + ')');
     } else {
       a[spec.warn] = CE_DOW_NAMES[a.dow] + '요일 ' + spec.label + spec.is +
         ' 그 달에 ' + (CE_SAME_DOW_MAX + 1) + '번 이상입니다 (바꿀 상대를 찾지 못했습니다)';
@@ -326,6 +334,38 @@ function ceEnforceSameDowLimit(days, field, role, exceptions) {
     bump(used, a.iso, a.dow, a[field], 1);
   }
   return days;
+}
+
+/** 한 칸에 메모가 둘 붙으면 이어 붙입니다 (앞 메모를 지우지 않게). */
+function ceJoinNote(old, add) {
+  return old ? old + ' / ' + add : add;
+}
+
+/**
+ * 바로 다음 평일(같은 달, 다른 요일)과 바꿀 수 있으면 그 날을 돌려줍니다.
+ * 데려오는 사람이 이 요일에서 겹치지 않고, 두 사람 모두 휴가가 아니면 됩니다.
+ * 옮겨 가는 사람이 다음 날 요일에서 겹치는지는 여기서 따지지 않습니다 —
+ * 다음 날 차례가 되면 같은 규칙으로 또 다음 날과 바꿔 풉니다.
+ */
+function ceNextDaySwap(days, from, tally, field, role, exceptions) {
+  var a = days[from];
+  var month = a.iso.slice(0, 7);
+  function count(iso, dow, name) {
+    var m = iso.slice(0, 7);
+    return (tally[m] && tally[m][dow] && tally[m][dow][name]) || 0;
+  }
+  for (var j = from + 1; j < days.length; j++) {
+    var b = days[j];
+    if (b.iso.slice(0, 7) !== month) return null;
+    if (b.swapGroup !== 'week' || !b[field]) continue;   // 토요일·휴일은 건너 다음 평일
+    if (b.dow === a.dow) return null;
+    if (b[field] === a[field]) return null;
+    if (count(a.iso, a.dow, b[field]) + 1 > CE_SAME_DOW_MAX) return null;
+    if (!ceIsAvailable(b[field], a.iso, role, exceptions)) return null;
+    if (!ceIsAvailable(a[field], b.iso, role, exceptions)) return null;
+    return b;
+  }
+  return null;
 }
 
 /**
@@ -816,6 +856,7 @@ if (typeof module !== 'undefined') {
     ceEnforceSameDowLimit: ceEnforceSameDowLimit,
     CE_SAME_DOW_MAX: CE_SAME_DOW_MAX,
     ceSameDowOver: ceSameDowOver,
+    ceNextDaySwap: ceNextDaySwap,
     ceWeekStart: ceWeekStart,
     ceDayGap: ceDayGap,
     CE_USHER_PER_WEEK: CE_USHER_PER_WEEK,
