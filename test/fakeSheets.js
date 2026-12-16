@@ -32,6 +32,18 @@ function makeRange(sheet, row, col, numRows, numCols) {
     getNumColumns: () => numCols,
     setNote(v) { sheet.notes.set(`${row},${col}`, v); return r; },
     getNote() { const v = sheet.notes.get(`${row},${col}`); return v === undefined ? '' : v; },
+    getNotes() {
+      const out = [];
+      for (let i = 0; i < numRows; i++) {
+        const line = [];
+        for (let j = 0; j < numCols; j++) {
+          const v = sheet.notes.get(`${row + i},${col + j}`);
+          line.push(v === undefined ? '' : v);
+        }
+        out.push(line);
+      }
+      return out;
+    },
     setFormula(f) { sheet._set(row, col, f); return r; },
     setVerticalAlignment() { return r; },
     clearContent() {

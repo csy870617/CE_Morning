@@ -240,6 +240,7 @@ var CE_ROTATION_COLUMNS = [
   { key: 'usher', header: '현관안내',
     note: '현관안내 명단. 수요일이 든 주마다 두 명씩, 표 오른쪽 I열에 들어갑니다. ' +
       '그 주 기도 백업 두 사람과는 겹치지 않게 하고, 설교자와는 겹쳐도 됩니다. ' +
+      '그 주 수요일·토요일 중 하루라도 빠지는 사람은 그 주를 건너뜁니다. ' +
       "그냥 [휴일] 로는 비우지 않고 [휴일(현관안내)] 라고 적은 주만 비웁니다." + CE_HALF_NOTE }
 ];
 
@@ -272,15 +273,22 @@ function ceMatchRotationKey(header) {
 
   // 기도 백업은 이제 하나입니다. 예전 토요일 쪽 열(기도 백업(토)·토요백업·토요찬양)은
   // 'oldSatBackup' 으로 알아만 두고 읽지는 않습니다. 초기 설정 때 그 열을 지웁니다.
-  if (h.indexOf('찬양') >= 0) return 'oldSatBackup';
+  // 예전 이름과 똑같을 때만 그렇게 봅니다. 비슷한 다른 열은 명단으로 읽지도, 지우지도 않습니다.
+  if (CE_OLD_SAT_BACKUP_HEADERS.indexOf(h) >= 0) return 'oldSatBackup';
+  if (h.indexOf('찬양') >= 0) return '';
   if (h.indexOf('현관') >= 0) return 'backup';          // 예전 이름: 수요현관
   if (h.indexOf('백업') >= 0) {
-    if (sat && !wed) return 'oldSatBackup';
+    if (sat && !wed) return '';
     return 'backup';
   }
   if (h.indexOf('설교') >= 0) return sat ? 'satSermon' : 'sermon';
   return '';
 }
+
+/* 예전에 이 프로그램이 만들던 토요일 기도 백업 열 이름 (띄어쓰기 없이).
+   이 이름 그대로일 때만 '예전 열' 로 보고 초기 설정 때 지웁니다.
+   '찬양인도' 처럼 따로 만들어 쓰시는 열은 이름에 찬양·토요가 들어 있어도 건드리지 않습니다. */
+var CE_OLD_SAT_BACKUP_HEADERS = ['기도백업(토)', '토요기도백업', '토요백업', '토요찬양', '토요찬양담당'];
 
 /** 머리글 이름 -> 열 번호(1부터). 못 찾은 명단은 빠집니다. */
 function ceRotationColumnMap(sh) {

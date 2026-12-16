@@ -731,7 +731,7 @@ test('월요일 두 번째는 다음 날과 바꾼다', () => {
   ];
   fix(days);
   assert.deepStrictEqual(days.map(d => d.preacher), ['가', '나', '다', '가']);
-  assert.strictEqual(days[2].dowNoteSermon, '가 님 월요일 설교가 두 번째라 2026-09-15 과 순서 바꿈');
+  assert.strictEqual(days[2].dowNoteSermon, '가 님 월요일 설교가 두 번째라 2026-09-15 다 님과 순서 바꿈');
   assert.strictEqual(days[2].dowSkipSermon, undefined, '다음 날과 바꿨으면 이유를 따로 달지 않는다');
   assert.ok(days[3].dowNoteSermon.indexOf('2026-09-14') === 0, days[3].dowNoteSermon);
 });
@@ -1094,6 +1094,32 @@ test('(하프) 가 있는 명단도 지난달 마지막 사람을 보고 어느 
   assert.strictEqual(R.ceStartAfterServed(list, ['다', '가', '나', '다']), 3);
   // 둘째 바퀴 끝(가 다) 다음은 첫 바퀴의 가, 그 다음이 나
   assert.strictEqual(R.ceStartAfterServed(list, ['나', '다', '가', '다']), 0);
+});
+
+test('현관안내는 그 주 토요일에 빠지는 사람도 세우지 않는다', () => {
+  const rot = { sermon: ['가', '나', '다', '라', '마', '바', '사'], backup: ['A', 'B', 'C', 'D'],
+    usher: ['안1', '안2', '안3', '안4', '안5'] };
+  const plainRun = R.ceBuildSchedule(CFG, rot, [], '2026-09-30');
+  assert.deepStrictEqual(plainRun.byIso['2026-09-02'].ushers, ['안1', '안2'], '전제: 첫 주는 안1·안2');
+  // 안1 이 9/5(토)에만 빠짐 -> 9/2 주 현관안내에서 빠지고 다음 사람이 선다 (안1 은 다음 바퀴에)
+  const ex = [{ name: '안1', start: '2026-09-05', end: '2026-09-05', role: 'ALL' }];
+  const s = R.ceBuildSchedule(CFG, rot, ex, '2026-09-30');
+  assert.deepStrictEqual(s.byIso['2026-09-02'].ushers, ['안2', '안3']);
+  assert.deepStrictEqual(s.byIso['2026-09-09'].ushers, ['안4', '안5']);
+  assert.deepStrictEqual(s.byIso['2026-09-16'].ushers, ['안1', '안2']);
+  // 현관안내만 콕 집어도 같다
+  const ex2 = [{ name: '안1', start: '2026-09-05', end: '2026-09-05', role: 'USHER' }];
+  assert.deepStrictEqual(R.ceBuildSchedule(CFG, rot, ex2, '2026-09-30').byIso['2026-09-02'].ushers, ['안2', '안3']);
+});
+
+test('맞바꾼 메모에 상대 이름도 적는다', () => {
+  const days = [
+    { iso: '2026-09-07', dow: 1, preacher: '가', swapGroup: 'week' },
+    { iso: '2026-09-14', dow: 1, preacher: '가', swapGroup: 'week' },
+    { iso: '2026-09-15', dow: 2, preacher: 'Janet 박', swapGroup: 'week' }
+  ];
+  R.ceEnforceSameDowLimit(days, 'preacher', R.CE_ROLE.SERMON, []);
+  assert.strictEqual(days[1].dowNoteSermon, '가 님 월요일 설교가 두 번째라 2026-09-15 Janet 박 님과 순서 바꿈');
 });
 
 console.log('\n' + passed + ' passed');

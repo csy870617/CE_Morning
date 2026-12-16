@@ -2293,4 +2293,149 @@ test('메뉴에는 배정표 만들기, 리셋, 초기 설정 만들기가 있�
   assert.deepStrictEqual(plain(labels), ['새벽설교 배정표 만들기', '로테이션 처음부터 다시 시작 (리셋)', '초기 설정 만들기']);
 });
 
+/* ---------- 코드 점검에서 고친 것들 ---------- */
+
+/** 로테이션 탭의 그 머리글 열에 이름을 다시 적습니다. */
+function putList(ss, header, names) {
+  const rot = ss.getSheetByName('로테이션');
+  const H = rot.getRange(1, 1, 1, rot.getLastColumn()).getValues()[0];
+  const col = H.indexOf(header) + 1;
+  assert.ok(col > 0, header + ' 열을 못 찾음');
+  for (let r = 2; r <= 40; r++) rot._set(r, col, '');
+  names.forEach((n, i) => rot._set(2 + i, col, n));
+}
+
+/** 그 시트의 마지막 블록 Date 줄 번호 */
+function lastBlock(sh) {
+  let last = 3;
+  while (String(sh._get(last + 4, 1)) === 'Date') last += 4;
+  return last;
+}
+
+test('리셋할 달을 미리 적어 두어도 그 앞 달은 지난달 표에 이어서 만든다', () => {
+  function octWeekdays(withReset) {
+    const { ctx, ss } = prepared(fullRotations());
+    ctx.ceGenerateMonth(2026, 9);
+    putList(ss, '설교', ['새1', '설1', '설2', '설3', '설4', '설5', '설6', '설7']);
+    if (withReset) ctx.ceSetRestartMonth(2026, 12);
+    const out = ctx.ceGenerateMonth(2026, 10);
+    return { names: sermonsOf(ss.getSheetByName('2026-10'), '2026-10').map(d => d.name).join(','), notes: plain(out.notes).join('\n') };
+  }
+  const a = octWeekdays(false);
+  const b = octWeekdays(true);
+  assert.strictEqual(b.names, a.names, '12월 리셋을 적어 두었다고 10월이 달라지면 안 된다');
+  assert.ok(b.notes.indexOf('리셋과 상관없이') >= 0, b.notes);
+});
+
+test('리셋한 달 첫 토요일도 지난달 몫 주의 기도 백업은 비운다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceGenerateMonth(2026, 9);
+  ctx.ceSetRestartMonth(2026, 10);
+  ctx.ceGenerateMonth(2026, 10);
+  const sh = ss.getSheetByName('2026-10');
+  // 첫 블록 9/28 ~ 10/3. 9/30(수)이 9월이라 그 주는 9월 몫
+  assert.strictEqual(String(sh._get(3, 7)), '3');
+  assert.strictEqual(String(sh._get(5, 7)), '', '10/3 기도 백업 첫째');
+  assert.strictEqual(String(sh._get(6, 7)), '', '10/3 기도 백업 둘째');
+  assert.strictEqual(String(sh._get(4, 7)), '토설1', '10/3 설교자는 10월 몫이라 그대로 (맨 위부터)');
+  // 다음 주(10/7) 기도 백업은 맨 위부터
+  assert.deepStrictEqual(plain([sh._get(9, 4), sh._get(10, 4)].map(String)), ['백1', '백2']);
+});
+
+test('배정 후 안내에는 이 달 날짜만 나온다 (흐린 앞뒤 달 날짜는 빼고)', () => {
+  const rots = fullRotations();
+  rots['설교'] = ['설1', '설2'];               // 같은 요일이 다 못 풀리게
+  const { ctx, ss } = prepared(rots);
+  ctx.ceGenerateMonth(2026, 9);
+  ctx.ceGenerateMonth(2026, 10);
+  ctx.ceSetRestartMonth(2026, 11);
+  const out = ctx.ceGenerateMonth(2026, 11);
+  const warnings = plain(out.warnings);
+  assert.ok(warnings.length > 0, '전제: 11월에도 못 푼 자리가 있다');
+  warnings.forEach(w => assert.ok(w.indexOf('2026-11') === 0, '다른 달 날짜가 나왔다: ' + w));
+  const notes = plain(out.notes).join('\n');
+  assert.ok(!/(^|[ ,])10\/\d+\(/.test(notes), '10월 날짜가 안내에 나왔다: ' + notes);
+});
+
+test('두 달에 걸친 주의 기도 백업은 그 주 수요일 달의 표를 따른다 (명단을 바꿔도)', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceGenerateMonth(2026, 9);
+  putList(ss, '기도 백업', ['새1', '백1', '백2', '백3']);
+  ctx.ceGenerateMonth(2026, 10);
+  const sep = ss.getSheetByName('2026-09');
+  const oct = ss.getSheetByName('2026-10');
+  const pair = (sh, base, col) => [sh._get(base + 2, col), sh._get(base + 3, col)].map(String).join('/');
+  const sb = lastBlock(sep);
+  assert.strictEqual(String(oct._get(3, 7)), '3');
+  // 10월 표: 같은 주 수요일(9/30)과 토요일(10/3)이 같은 두 사람
+  assert.strictEqual(pair(oct, 3, 7), pair(oct, 3, 4), '한 표 안에서 수·토가 다르다');
+  // 9월 표와도 같다
+  assert.strictEqual(pair(oct, 3, 7), pair(sep, sb, 7), '두 표의 10/3 이 다르다');
+  assert.strictEqual(pair(oct, 3, 4), pair(sep, sb, 4));
+  // 9월 표를 다시 만들어도 (10월 표가 있어도) 그 주는 9월 표 안에서 수·토가 같다.
+  // (지난달을 지금 명단으로 다시 만드는 것이라 이름 자체는 바뀔 수 있습니다 — 안내창이 알려 줍니다.)
+  ctx.ceGenerateMonth(2026, 9);
+  assert.strictEqual(pair(sep, sb, 7), pair(sep, sb, 4), '9월 표 안에서 수·토가 다르다');
+  // 10월 몫인 다음 주는 바뀐 명단으로
+  assert.ok(pair(oct, 7, 4).indexOf('새1') >= 0 || pair(oct, 11, 4).indexOf('새1') >= 0, '바뀐 명단이 10월 몫 주에 안 쓰였다');
+});
+
+test('달 끝에 같은 요일 때문에 순서를 바꾼 뒤 명단을 바꿔도 한 사람이 또 서지 않는다', () => {
+  // 5명이면 같은 요일이 자주 겹쳐 1월 말에 순서를 바꿉니다 (1/28 설5, 1/29 설4).
+  function febFirst(change) {
+    const r = fullRotations();
+    r['설교'] = ['설1', '설2', '설3', '설4', '설5'];
+    const { ctx, ss } = prepared(r);
+    for (const [y, m] of [[2026, 9], [2026, 10], [2026, 11], [2026, 12], [2027, 1]]) ctx.ceGenerateMonth(y, m);
+    const jan = sermonsOf(ss.getSheetByName('2027-01'), '2027-01').filter(d => d.dow <= 5);
+    if (change) putList(ss, '설교', ['설1', '설2', '설3', '설4', '설5', '새사람']);
+    ctx.ceGenerateMonth(2027, 2);
+    const feb = sermonsOf(ss.getSheetByName('2027-02'), '2027-02').filter(d => d.dow <= 5);
+    return { jan, first: feb[0].name };
+  }
+  const same = febFirst(false);
+  assert.deepStrictEqual(plain(same.jan.slice(-2).map(d => d.name)), ['설5', '설4'], '전제: 1월 끝에 순서를 바꿨다');
+  const changed = febFirst(true);
+  // 명단 끝(설5 다음)에 새사람을 넣었으니, 이어서 돌면 설1 차례였던 자리에 새사람이 먼저 섭니다.
+  const expected = same.first === '설1' ? '새사람' : same.first;
+  assert.strictEqual(changed.first, expected, '명단을 바꾸면 2/1 은 ' + expected + ' 여야 한다');
+  assert.ok(changed.jan.slice(-2).map(d => d.name).indexOf(changed.first) < 0, '1월 끝에 선 사람이 2/1 에 또 선다');
+});
+
+test('메모가 가리키는 칸을 손으로 고쳤으면 순서 되돌리기를 하지 않는다', () => {
+  const cells = { days: {
+    '2026-11-27': { preacher: '이민희', subs: [] },
+    '2026-11-30': { preacher: '박소영', subs: [] }       // 손으로 고침 (원래 맞바꿔 들어온 사람이 아님)
+  }, ushers: {}, swaps: [{ a: '2026-11-30', b: '2026-11-27', who: '이민희', partner: '손창민' }] };
+  const { ctx } = load();
+  const sched = { dawnDays: [
+    { iso: '2026-11-27', smGroup: 'sermon' }, { iso: '2026-11-30', smGroup: 'sermon' }
+  ], backupDays: [], usherWeeks: [] };
+  const served = ctx.ceServedFromCells('2026-11', cells, sched, true);
+  assert.deepStrictEqual(plain(served.sermon), ['이민희', '박소영'], '표에 보이는 순서 그대로');
+  // 메모와 맞으면 되돌린다
+  cells.days['2026-11-30'].preacher = '손창민';
+  assert.deepStrictEqual(plain(ctx.ceServedFromCells('2026-11', cells, sched, true).sermon), ['손창민', '이민희']);
+  // 표에 보이는 순서가 필요할 때는 그대로
+  assert.deepStrictEqual(plain(ctx.ceServedFromCells('2026-11', cells, sched).sermon), ['이민희', '손창민']);
+});
+
+test('초기 설정은 예전 이름 그대로인 토요일 열만 지운다 (찬양인도 같은 다른 열은 둔다)', () => {
+  const { ctx, ss } = load();
+  ctx.ceSetupAll();
+  const rot = ss.getSheetByName('로테이션');
+  const lastCol = rot.getLastColumn();
+  rot._set(1, lastCol + 1, '찬양인도'); rot._set(2, lastCol + 1, '김찬양');
+  rot._set(1, lastCol + 2, '토요 백업 메모'); rot._set(2, lastCol + 2, '메모1');
+  const out = ctx.ceSetupAll();
+  const headers = plain(rot.getRange(1, 1, 1, rot.getLastColumn()).getValues()[0]);
+  assert.ok(headers.indexOf('찬양인도') >= 0, '찬양인도 열이 지워졌다: ' + headers);
+  assert.ok(headers.indexOf('토요 백업 메모') >= 0, '토요 백업 메모 열이 지워졌다: ' + headers);
+  assert.strictEqual(String(rot._get(2, headers.indexOf('찬양인도') + 1)), '김찬양');
+  assert.ok(plain(out.updated).join('\n').indexOf('삭제') < 0, plain(out.updated).join('\n'));
+  // 명단으로 읽지도 않는다
+  const read = ctx.ceReadRotations();
+  assert.ok(plain(read.backup).indexOf('메모1') < 0 && plain(read.backup).indexOf('김찬양') < 0);
+});
+
 console.log('\n' + passed + ' passed');

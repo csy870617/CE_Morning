@@ -332,7 +332,7 @@ function ceEnforceSameDowLimit(days, field, role, exceptions) {
       var day = CE_DOW_NAMES[a.dow] + '요일';
       var over = ceSameDowOver(a.dow);
       a[spec.note] = ceJoinNote(a[spec.note],
-        tmp + ' 님 ' + day + ' ' + spec.label + spec.is + ' ' + over + '라 ' + b.iso + ' 과 순서 바꿈' +
+        tmp + ' 님 ' + day + ' ' + spec.label + spec.is + ' ' + over + '라 ' + b.iso + ' ' + a[field] + ' 님과 순서 바꿈' +
         (nx.day ? '' : ' (' + nx.why + ')'));
       // 다음 날이 아닌 날과 바꾼 이유. 배정 직후 안내에도 함께 보여 줍니다.
       if (!nx.day) a[spec.skip] = ceMonthDay(b.iso) + ' 과 바꿈 — ' + nx.why;
@@ -774,7 +774,15 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr) {
       monthStart[uym].usher = { idx: ptr.usher, last: lastUsed.usher || '' };
     }
     uw.busy = busyInWeek[ceWeekStart(uw.iso)] || [];
-    uw.ushers = uw.offUsher ? [] : takeMany('usher', uw.iso, CE_ROLE.USHER, CE_USHER_PER_WEEK, uw.busy);
+    // 현관안내는 그 주 수요일·토요일(기도 백업 요일)을 함께 맡으므로,
+    // 그중 하루라도 빠지는 사람은 그 주를 건너뜁니다 (차례는 다음 바퀴에 돌아옵니다).
+    var uwStart = ceParseIso(ceWeekStart(uw.iso));
+    var uwDays = [];
+    for (var ud = 0; ud < backupDows.length; ud++) {
+      var udIso = ceIso(ceAddDays(uwStart, backupDows[ud] - 1));
+      if (udIso >= uw.iso) uwDays.push(udIso);
+    }
+    uw.ushers = uw.offUsher ? [] : takeMany('usher', uwDays, CE_ROLE.USHER, CE_USHER_PER_WEEK, uw.busy);
     uw.gapUsher = !uw.offUsher && has('usher') && uw.ushers.length < CE_USHER_PER_WEEK;
   }
 
