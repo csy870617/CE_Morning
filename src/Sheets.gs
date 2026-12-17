@@ -85,6 +85,7 @@ var CE_COLOR = {
   PICK_OTHER_BG: '#d9ead3',     // 이름 체크: 현관안내 - 연한 초록
   PICK_SUB_BG: '#cfe2f3',       // 이름 체크: 기도 백업 - 하늘색
   OUT_OF_MONTH: '#999999',
+  PASSAGE: '#3d5a80',           // 본문 줄 글자
   BORDER: '#b7b7b7'
 };
 

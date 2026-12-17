@@ -2,15 +2,16 @@
  * 월별 배정 표를 그립니다. (원래 쓰시던 표와 같은 모양)
  *
  *   A열 = 항목 이름,  B~G열 = 월~토
- *   한 주마다 Date / 설교자 / 기도 백업 두 줄 (한 칸에 한 사람)
+ *   한 주마다 Date / 설교자 / 본문 / 기도 백업 두 줄 (한 칸에 한 사람)
  */
 
 var CE_OUT = {
   TITLE_ROW: 1,
   DOW_ROW: 2,
   FIRST_BLOCK_ROW: 3,
-  BLOCK_ROWS: 4,    // 한 주 블록: Date / 설교자 / 기도 백업 두 줄
-  SUB_ROW: 2,       // 블록 안에서 기도 백업 첫 줄의 자리 (base + 2)
+  BLOCK_ROWS: 5,    // 한 주 블록: Date / 설교자 / 본문 / 기도 백업 두 줄
+  PASSAGE_ROW: 2,   // 블록 안에서 본문 줄의 자리 (base + 2)
+  SUB_ROW: 3,       // 블록 안에서 기도 백업 첫 줄의 자리 (base + 3)
   COLS: 6,          // 월~토
   FIRST_COL: 2,     // B열
   USHER_COL: 9,     // I열 - 현관안내(수,토). H열은 표와 떼어 놓는 빈 열입니다.
@@ -18,14 +19,15 @@ var CE_OUT = {
 };
 
 var CE_USHER_HEADER = '현관안내(수,토)';
-/* 표 한 블록이 네 줄이라, 현관안내 칸도 머리글 아래 세 줄이 비어 있습니다.
+/* 표 한 블록이 다섯 줄이라, 현관안내 칸도 머리글 아래 네 줄이 비어 있습니다.
    그중 앞에서부터 CE_USHER_PER_WEEK 명만 채웁니다. 한 칸에는 한 사람입니다. */
 var CE_USHER_SLOT_ROWS = CE_OUT.BLOCK_ROWS - 1;
 var CE_USHER_GAP_NOTE = '현관안내를 두 명 다 채우지 못했습니다. ' +
   '그 주 기도 백업으로 선 사람과 그 주 예외자는 세우지 않습니다.';
 
 var CE_SUB_LABEL = '기도 백업';
-var CE_ROW_LABELS = ['Date', '설교자', CE_SUB_LABEL, ''];
+var CE_PASSAGE_LABEL = '본문';      // 리딩지저스 본문 (Passages.gs)
+var CE_ROW_LABELS = ['Date', '설교자', CE_PASSAGE_LABEL, CE_SUB_LABEL, ''];
 
 /* 예전 모양 시트의 줄 이름. 지난달 시트를 읽을 때만 씁니다. */
 var CE_OLD_SUB_LABELS = ['수요/토요 서브', '수요/토요'];
@@ -1148,6 +1150,7 @@ function ceReadMonthCellsNow(ym) {
   for (var k = 1; k < height; k++) {
     var label = String(values[dateRows[0] - 1 + k] ? values[dateRows[0] - 1 + k][0] : '').trim();
     if (label === CE_ROW_LABELS[1]) { kinds[k] = 'preacher'; inSub = false; }
+    else if (label === CE_PASSAGE_LABEL) { kinds[k] = 'passage'; inSub = false; }
     else if (label === CE_SUB_LABEL || CE_OLD_SUB_LABELS.indexOf(label) >= 0) { kinds[k] = 'sub'; inSub = true; }
     else if (label === '' && inSub) kinds[k] = 'sub';     // 병합된 줄 이름 아래 칸
     else { kinds[k] = ''; inSub = false; }
@@ -1168,6 +1171,7 @@ function ceReadMonthCellsNow(ym) {
       var preacher = [];
       var subs = [];
       var memo = [];
+      var passage = null;            // 본문 줄이 없는 예전 표면 null
       for (var q = 1; q < height; q++) {
         var row = values[base + q] || [];
         if (kinds[q] === 'preacher') {
@@ -1178,8 +1182,10 @@ function ceReadMonthCellsNow(ym) {
           ceSwapPairsFromNote(iso, note, out.swapPairs);
         }
         if (kinds[q] === 'sub') subs = subs.concat(ceSplitNames(row[col]));
+        if (kinds[q] === 'passage') passage = ceCellText(row[col]);
       }
       out.days[iso] = { preacher: preacher.join(CE_NAME_JOIN), subs: subs };
+      if (passage !== null) out.days[iso].passage = passage;
       if (memo.length) out.notes[iso] = memo.join('\n');
     }
     var ushers = [];
@@ -1263,6 +1269,24 @@ function ceBorrowedCell(nb, iso) {
   if (!nb || ym === nb.mine) return null;
   var got = nb.months[ym];
   return (got && got.days[iso]) || null;
+}
+
+/** 칸 값을 글자로 (빈칸·숫자·날짜 모두) */
+function ceCellText(v) {
+  if (v === null || v === undefined) return '';
+  if (Object.prototype.toString.call(v) === '[object Date]') return '';
+  return String(v).trim();
+}
+
+/**
+ * 그날 '본문' 칸에 적을 글.
+ * 그 날짜 달 표(이 달이면 지금 표, 앞뒤 달이면 그 달 표)에 적힌 본문이 있으면 그대로 둡니다.
+ * 손으로 고친 본문을 다시 만들 때 지우지 않으려는 것입니다. 비어 있으면 배정표(Passages.gs)대로 채웁니다.
+ */
+function cePassageCellText(iso, own, nb) {
+  var held = ceBorrowedCell(nb, iso) || (own && own.days ? own.days[iso] : null);
+  var text = held && typeof held.passage === 'string' ? held.passage : '';
+  return text || cePassageFor(iso);
 }
 
 /**
@@ -1480,6 +1504,8 @@ function ceRotationSummary(rot) {
 }
 
 function ceWriteMonthSheet(year, month, grid, sched, cfg, rot, nbIn) {
+  // 지우기 전에 지금 표에 적힌 본문을 읽어 둡니다 (손으로 고친 본문은 그대로 둡니다)
+  var own = ceSheet(ceMonthSheetName(year, month), false) ? ceReadMonthCells(ceFormatYearMonth(year, month)) : null;
   var sh = ceSheet(ceMonthSheetName(year, month), true);
   sh.clear();
   sh.clearNotes();
@@ -1518,6 +1544,7 @@ function ceWriteMonthSheet(year, month, grid, sched, cfg, rot, nbIn) {
 
     var dates = [];
     var preachers = [];
+    var passages = [];             // 리딩지저스 본문 (날짜로 정해짐)
     var subs = [[], []];           // 기도 백업 두 줄 - 한 칸에 한 사람
     var subElsewhere = [];         // 그 칸 기도 백업을 이 표가 정하지 않았는지 (빌려 왔거나 비웠거나)
 
@@ -1566,6 +1593,7 @@ function ceWriteMonthSheet(year, month, grid, sched, cfg, rot, nbIn) {
       }
       // 이 달이 주인인 주는 다음 달로 넘어간 날(토요일 등)도 이 표가 정한 대로 둡니다.
       dates.push(cell.day);
+      passages.push(cePassageCellText(cell.iso, own, nb));
       preachers.push(hidden ? '' : (borrowed ? borrowed.preacher : (a.preacher || '')));
       subs[0].push(subNames[0] || '');
       subs[1].push(subNames[1] || '');
@@ -1579,6 +1607,9 @@ function ceWriteMonthSheet(year, month, grid, sched, cfg, rot, nbIn) {
 
     sh.getRange(base, CE_OUT.FIRST_COL, 1, CE_OUT.COLS).setValues([dates]);
     sh.getRange(base + 1, CE_OUT.FIRST_COL, 1, CE_OUT.COLS).setValues([preachers]);
+    sh.getRange(base + CE_OUT.PASSAGE_ROW, CE_OUT.FIRST_COL, 1, CE_OUT.COLS)
+      .setNumberFormat('@').setValues([passages])
+      .setFontSize(9).setFontColor(CE_COLOR.PASSAGE).setWrap(true);
     sh.getRange(base + CE_OUT.SUB_ROW, CE_OUT.FIRST_COL, 2, CE_OUT.COLS).setValues(subs);
     written = written.concat(preachers, subs[0], subs[1]);
 
