@@ -1093,13 +1093,13 @@ test('설교자 줄은 노랑, 서브는 하늘색, 나머지는 연한 초록 �
   const sh = ss.getSheetByName('2026-09');
 
   const rules = sh.getConditionalFormatRules();
-  assert.strictEqual(rules.length, 3, '색깔별 규칙 셋');
+  assert.strictEqual(rules.length, 5, '색깔별 규칙 셋 + 본문 칸 규칙 둘');
 
-  const yellow = rules.filter(r => r.background === '#ffe599')[0];
-  const green = rules.filter(r => r.background === '#d9ead3')[0];
-  assert.ok(yellow, '노랑 규칙이 있어야 한다');
-  assert.ok(green, '연한 초록 규칙이 있어야 한다');
-  const blue = rules.filter(r => r.background === '#cfe2f3')[0];
+  // 이름 칸 규칙 셋 (본문 칸 규칙 둘은 아래 시험에서 따로 봅니다)
+  const yellow = rules[0], green = rules[1], blue = rules[2];
+  assert.strictEqual(yellow.background, '#ffe599', '노랑 규칙이 있어야 한다');
+  assert.strictEqual(green.background, '#d9ead3', '연한 초록 규칙이 있어야 한다');
+  assert.strictEqual(blue.background, '#cfe2f3', '하늘색 규칙이 있어야 한다');
   assert.ok(blue, '하늘색 규칙이 있어야 한다');
   // 기도 백업 두 줄은 하늘색
   ['B6:G7', 'B11:G12', 'B16:G17', 'B21:G22', 'B26:G27'].forEach(r => {
@@ -1118,23 +1118,123 @@ test('설교자 줄은 노랑, 서브는 하늘색, 나머지는 연한 초록 �
   ['I4:I7', 'I9:I12', 'I14:I17', 'I19:I22', 'I24:I27'].forEach(r => {
     assert.ok(green.ranges.indexOf(r) >= 0, r + ' 이 초록 규칙에 없다');
   });
-  // 본문 줄은 어느 색에도 걸리지 않는다
+  // 본문 줄은 이름 칸 규칙에는 걸리지 않고, 본문 칸 규칙 둘에만 걸린다
   ['B5:G5', 'B10:G10'].forEach(r => {
     [yellow, green, blue].forEach(rule => assert.ok(rule.ranges.indexOf(r) < 0, r + ' 이 이름 색 규칙에 걸렸다'));
+    [rules[3], rules[4]].forEach(rule => assert.ok(rule.ranges.indexOf(r) >= 0, r + ' 이 본문 칸 규칙에 없다'));
   });
+  assert.deepStrictEqual([rules[3].background, rules[4].background], ['#ffe599', '#cfe2f3'], '본문 칸: 설교 노랑이 먼저');
 });
 
 test('조건식이 자리에 휘둘리지 않도록 지금 칸을 가리킨다', () => {
   const { ctx, ss } = prepared({ '설교': ['김목사', '이목사'] });
   ctx.ceGenerateMonth(2026, 9);
   const rules = ss.getSheetByName('2026-09').getConditionalFormatRules();
-  rules.forEach(r => {
+  rules.slice(0, 3).forEach(r => {
     assert.ok(r.formula.indexOf('INDIRECT(ADDRESS(ROW(),COLUMN()))') > 0, r.formula);
+  });
+  rules.forEach(r => {
     assert.ok(r.formula.indexOf('COUNTIFS') > 0, r.formula);
     assert.ok(r.formula.indexOf('TRUE') > 0, r.formula);
   });
-  // 두 규칙의 조건은 같고 색만 다르다
+  // 이름 칸 세 규칙의 조건은 같고 색만 다르다
   assert.strictEqual(rules[0].formula, rules[1].formula);
+  assert.strictEqual(rules[0].formula, rules[2].formula);
+  // 본문 칸은 바로 위(설교자), 바로 아래 두 칸(기도 백업)을 가리킨다
+  assert.ok(rules[3].formula.indexOf('INDIRECT(ADDRESS(ROW()-1,COLUMN()))') > 0, rules[3].formula);
+  assert.ok(rules[4].formula.indexOf('INDIRECT(ADDRESS(ROW()+1,COLUMN()))') > 0, rules[4].formula);
+  assert.ok(rules[4].formula.indexOf('INDIRECT(ADDRESS(ROW()+2,COLUMN()))') > 0, rules[4].formula);
+});
+
+/**
+ * 조건부 서식을 시트에서처럼 계산해 '칠해지는 칸 → 색' 을 돌려줍니다. (한 칸에 규칙이 둘이면 앞 규칙)
+ * 이 프로그램이 쓰는 꼴(AND / OR / COUNTIFS / INDIRECT(ADDRESS(ROW()±n,COLUMN())) / <>"")만 압니다.
+ */
+function paintedCells(sh) {
+  const colNum = l => [...l].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
+  const cellsOf = a1 => {
+    const m = /^([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?$/.exec(a1);
+    const c1 = colNum(m[1]), r1 = Number(m[2]), c2 = m[3] ? colNum(m[3]) : c1, r2 = m[4] ? Number(m[4]) : r1;
+    const out = [];
+    for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) out.push([r, c]);
+    return out;
+  };
+  const toJs = f => f.slice(1)
+    .replace(/INDIRECT\(ADDRESS\(ROW\(\)([+-]\d+)?,COLUMN\(\)\)\)/g, (_, off) => 'V(r' + (off || '') + ',c)')
+    .replace(/COUNTIFS\(\$([A-Z]+)\$(\d+):\$([A-Z]+)\$\d+,(V\([^)]*\)),\$[A-Z]+\$(\d+):\$[A-Z]+\$\d+,TRUE\)/g,
+      (_, a, nameRow, b, v, checkRow) => 'CI(' + colNum(a) + ',' + colNum(b) + ',' + nameRow + ',' + checkRow + ',' + v + ')')
+    .replace(/<>""/g, '!==""');
+  const V = (r, c) => String(sh._get(r, c));
+  const CI = (a, b, nameRow, checkRow, v) => {
+    let n = 0;
+    for (let c = a; c <= b; c++) if (String(sh._get(nameRow, c)) === v && sh._get(checkRow, c) === true) n++;
+    return n;
+  };
+  const AND = (...xs) => xs.every(Boolean), OR = (...xs) => xs.some(Boolean);
+  const out = new Map();
+  for (const rule of sh.getConditionalFormatRules()) {
+    const test = new Function('V', 'CI', 'AND', 'OR', 'r', 'c', 'return ' + toJs(rule.formula) + ';');
+    for (const a1 of rule.ranges) {
+      for (const [r, c] of cellsOf(a1)) {
+        const key = r + ',' + c;
+        if (!out.has(key) && test(V, CI, AND, OR, r, c)) out.set(key, rule.background);
+      }
+    }
+  }
+  return out;
+}
+
+/** 이름 목록에서 그 사람 체크박스를 켭니다 (다른 체크는 끕니다) */
+function checkPerson(sh, name) {
+  for (const k of sh.checkboxes) { const [r, c] = k.split(',').map(Number); if (sh._get(r, c) === true) sh._set(r, c, false); }
+  for (let r = 1; r <= sh.getLastRow(); r++) {
+    for (let c = 2; c <= 7; c++) {
+      if (String(sh._get(r, c)) === name && sh.checkboxes.has((r + 1) + ',' + c)) { sh._set(r + 1, c, true); return; }
+    }
+  }
+  throw new Error(name + ' 체크박스를 못 찾았다');
+}
+
+test('이름을 체크하면 그날 본문 칸도 같은 색으로 칠해진다 (설교 노랑, 기도 백업 하늘색)', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceGenerateMonth(2027, 1);
+  const sh = ss.getSheetByName('2027-01');
+  const cells = plain(ctx.ceReadMonthCellsNow('2027-01'));
+  const isoAt = (w, c) => { const t = Date.UTC(2026, 11, 28) + (w * 7 + c - 2) * 86400000; return new Date(t).toISOString().slice(0, 10); };
+  const blocks = [];
+  for (let w = 0; String(sh._get(blk(w), 1)) === 'Date'; w++) blocks.push(w);
+
+  // 아무도 체크 안 하면 아무 칸도 안 칠해진다
+  assert.strictEqual(paintedCells(sh).size, 0);
+
+  // 설교자 한 사람: 그 사람이 선 날 설교자 칸과 바로 아래 본문 칸이 노랑, 다른 본문 칸은 그대로
+  const preacher = cells.days['2027-01-04'].preacher;
+  checkPerson(sh, preacher);
+  let paint = paintedCells(sh);
+  let sermonDays = 0;
+  blocks.forEach(w => {
+    for (let c = 2; c <= 7; c++) {
+      const mine = cells.days[isoAt(w, c)].preacher === preacher;
+      const subMine = cells.days[isoAt(w, c)].subs.indexOf(preacher) >= 0;
+      const want = mine ? '#ffe599' : (subMine ? '#cfe2f3' : undefined);
+      assert.strictEqual(paint.get((blk(w) + PAS) + ',' + c), want, isoAt(w, c) + ' 본문 칸');
+      if (mine) { sermonDays++; assert.strictEqual(paint.get((blk(w) + 1) + ',' + c), '#ffe599', isoAt(w, c) + ' 설교자 칸'); }
+    }
+  });
+  assert.ok(sermonDays >= 2, '전제: 1월에 두 번 이상 설교');
+  assert.strictEqual(paint.get((blk(1) + PAS) + ',2'), '#ffe599', '1/4 본문(창 1장) 칸');
+
+  // 기도 백업 한 사람: 그 주 수·토 본문 칸이 하늘색
+  const backup = cells.days['2027-01-06'].subs[0];
+  assert.ok(backup && cells.days['2027-01-06'].preacher !== backup, '전제: 1/6 기도 백업');
+  checkPerson(sh, backup);
+  paint = paintedCells(sh);
+  assert.strictEqual(paint.get((blk(1) + PAS) + ',4'), '#cfe2f3', '1/6(수) 본문 칸');
+  assert.strictEqual(paint.get((blk(1) + PAS) + ',7'), '#cfe2f3', '1/9(토) 본문 칸');
+  assert.strictEqual(paint.get((blk(1) + SUB) + ',4'), '#cfe2f3', '1/6 기도 백업 칸');
+  assert.strictEqual(paint.get((blk(1) + PAS) + ',3'), cells.days['2027-01-05'].preacher === backup ? '#ffe599' : undefined, '1/5 본문 칸');
+  // 현관안내만 선 주는 본문 칸을 칠하지 않는다 (현관안내는 날짜 칸이 아니라 I열)
+  [...paint.keys()].filter(k => Number(k.split(',')[1]) === 9).forEach(k => assert.strictEqual(paint.get(k), '#d9ead3'));
 });
 
 test('이름 칸은 설교자와 같은 노랑으로 물든다', () => {
@@ -1154,7 +1254,7 @@ test('다시 만들면 규칙이 겹쳐 쌓이지 않는다', () => {
   ctx.ceGenerateMonth(2026, 9);
   ctx.ceGenerateMonth(2026, 9);
   const sh = ss.getSheetByName('2026-09');
-  assert.strictEqual(sh.getConditionalFormatRules().length, 3);
+  assert.strictEqual(sh.getConditionalFormatRules().length, 5);
 });
 
 test('아래 설명줄은 이름 목록보다 뒤에 온다', () => {

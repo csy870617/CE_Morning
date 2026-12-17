@@ -3554,7 +3554,7 @@ function ceWriteNamePicker(sh, startRow, totalCols, grid, written) {
   if (!names.length) return startRow - 1;
 
   sh.getRange(startRow, 1, 1, totalCols).merge()
-    .setValue('이름을 체크하면 그 사람 칸이 표시됩니다 — 설교는 노랑, 기도 백업은 하늘색, 현관안내는 연한 초록. 1분 뒤 풀립니다.')
+    .setValue('이름을 체크하면 그 사람 칸과 그날 본문 칸이 표시됩니다 — 설교는 노랑, 기도 백업은 하늘색, 현관안내는 연한 초록. 1분 뒤 풀립니다.')
     .setFontSize(9).setFontColor('#666666');
 
   var perLine = CE_OUT.COLS;                 // 표 너비에 맞춰 한 줄에 6명씩
@@ -3587,39 +3587,55 @@ function ceWriteNamePicker(sh, startRow, totalCols, grid, written) {
 /**
  * 체크한 이름과 같은 칸을 칠하는 조건부 서식.
  * 설교자 줄은 노랑, 기도 백업 두 줄은 하늘색, 현관안내는 연한 초록입니다.
+ * 그날 본문 칸도 그 사람이 선 자리와 같은 색으로 칠합니다 — 바로 위 설교자 칸이면 노랑,
+ * 바로 아래 기도 백업 두 칸 중 하나면 하늘색. (둘 다면 설교 쪽 노랑이 먼저입니다)
  *
  * 규칙 하나가 여러 자리에 걸리므로, 조건식이 자리에 휘둘리지 않도록
  * INDIRECT(ADDRESS(ROW(),COLUMN())) 로 '지금 이 칸' 을 가리킵니다.
+ * 본문 칸 규칙은 같은 방법으로 '지금 칸에서 몇 줄 위·아래 칸' 을 가리킵니다.
  */
 function ceApplyHighlightRule(sh, pairs, weekCount) {
-  var here = 'INDIRECT(ADDRESS(ROW(),COLUMN()))';
-
-  var terms = pairs.map(function (p) {
-    var from = ceColumnLetter(CE_OUT.FIRST_COL);
-    var to = ceColumnLetter(CE_OUT.FIRST_COL + p.count - 1);
-    return 'COUNTIFS($' + from + '$' + p.nameRow + ':$' + to + '$' + p.nameRow + ',' + here +
-      ',$' + from + '$' + p.checkRow + ':$' + to + '$' + p.checkRow + ',TRUE)';
-  });
-  var formula = '=AND(' + here + '<>"",(' + terms.join('+') + ')>0)';
+  // 지금 칸에서 off 줄 떨어진 칸의 이름이 체크돼 있는지
+  function picked(off) {
+    var cell = 'INDIRECT(ADDRESS(ROW()' + (off > 0 ? '+' + off : off < 0 ? String(off) : '') + ',COLUMN()))';
+    var terms = pairs.map(function (p) {
+      var from = ceColumnLetter(CE_OUT.FIRST_COL);
+      var to = ceColumnLetter(CE_OUT.FIRST_COL + p.count - 1);
+      return 'COUNTIFS($' + from + '$' + p.nameRow + ':$' + to + '$' + p.nameRow + ',' + cell +
+        ',$' + from + '$' + p.checkRow + ':$' + to + '$' + p.checkRow + ',TRUE)';
+    });
+    return 'AND(' + cell + '<>"",(' + terms.join('+') + ')>0)';
+  }
+  var formula = '=' + picked(0);
+  // 본문 칸: 바로 위가 설교자, 그 아래 두 줄이 기도 백업입니다.
+  var toPreacher = 1 - CE_OUT.PASSAGE_ROW;                       // -1
+  var toSub = CE_OUT.SUB_ROW - CE_OUT.PASSAGE_ROW;                 // +1
+  var passageSermon = '=' + picked(toPreacher);
+  var passageSub = '=OR(' + picked(toSub) + ',' + picked(toSub + 1) + ')';
 
   var sermonRanges = [];
   var otherRanges = [];
   var subRanges = [];
+  var passageRanges = [];
   for (var w = 0; w < weekCount; w++) {
     var base = CE_OUT.FIRST_BLOCK_ROW + w * CE_OUT.BLOCK_ROWS;
     sermonRanges.push(sh.getRange(base + 1, CE_OUT.FIRST_COL, 1, CE_OUT.COLS));
     subRanges.push(sh.getRange(base + CE_OUT.SUB_ROW, CE_OUT.FIRST_COL, CE_OUT.BLOCK_ROWS - CE_OUT.SUB_ROW, CE_OUT.COLS));
     otherRanges.push(sh.getRange(base + 1, CE_OUT.USHER_COL, CE_USHER_SLOT_ROWS, 1));
+    passageRanges.push(sh.getRange(base + CE_OUT.PASSAGE_ROW, CE_OUT.FIRST_COL, 1, CE_OUT.COLS));
   }
   // 체크한 이름 칸도 함께 물듭니다. 설교자와 같은 색으로 둡니다.
   for (var i = 0; i < pairs.length; i++) {
     sermonRanges.push(sh.getRange(pairs[i].nameRow, CE_OUT.FIRST_COL, 1, pairs[i].count));
   }
 
+  // 한 칸에 규칙이 둘 걸리면 앞의 규칙이 이깁니다 (본문 칸: 설교 노랑 → 기도 백업 하늘색).
   sh.setConditionalFormatRules([
     ceHighlightRule(formula, CE_COLOR.PICK_SERMON_BG, sermonRanges),
     ceHighlightRule(formula, CE_COLOR.PICK_OTHER_BG, otherRanges),
-    ceHighlightRule(formula, CE_COLOR.PICK_SUB_BG, subRanges)
+    ceHighlightRule(formula, CE_COLOR.PICK_SUB_BG, subRanges),
+    ceHighlightRule(passageSermon, CE_COLOR.PICK_SERMON_BG, passageRanges),
+    ceHighlightRule(passageSub, CE_COLOR.PICK_SUB_BG, passageRanges)
   ]);
 }
 
