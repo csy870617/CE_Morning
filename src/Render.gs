@@ -1303,12 +1303,11 @@ function ceWriteNote(sh, row, col, lines) {
 }
 
 /**
- * 보통 순번에서 뺀 칸. 연한 빨강으로 두어 눈에 띄게 합니다.
+ * 보통 순번에서 뺀 칸(휴일·빈칸). 따로 색칠하지 않고 칸 메모만 남깁니다.
  * 휴일 명단에서 채운 칸이면 이름이 들어 있고, '빈칸' 으로 잡았으면 비어 있습니다.
  */
 function ceMarkHoliday(sh, row, col, blank) {
-  sh.getRange(row, col).setBackground(CE_COLOR.HOLIDAY_BG)
-    .setNote(blank ? '빈칸 — 직접 입력하세요' : '휴일 — 직접 입력하세요');
+  sh.getRange(row, col).setNote(blank ? '빈칸 — 직접 입력하세요' : '휴일 — 직접 입력하세요');
 }
 
 /** 명단은 있는데 그날 전원이 예외라 못 채운 칸. */
@@ -1657,7 +1656,7 @@ function ceWriteMonthSheet(year, month, grid, sched, cfg, rot, nbIn) {
       // 기도 백업을 다른 달 시트에서 따왔거나 비운 칸에는 '못 채움' 표시를 하지 않습니다.
       if (subElsewhere[k]) special.gap = false;
 
-      // 휴일로 잡은 칸은 연한 빨강으로 두어 손으로 적으실 수 있게 합니다.
+      // 휴일·빈칸으로 잡은 칸에는 메모만 남깁니다 (색은 칠하지 않습니다).
       if (info.offSermon) ceMarkHoliday(sh, base + 1, col, info.blankSermon);
       if (special.off) {
         ceMarkHoliday(sh, base + CE_OUT.SUB_ROW, col, special.blank);

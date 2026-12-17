@@ -79,7 +79,6 @@ var CE_COLOR = {
   TITLE_BG: '#434343',
   HEAD_BG: '#588fad',
   BAND_BG: '#efefef',
-  HOLIDAY_BG: '#f4cccc',        // 휴일 - 연한 빨강
   WARN_BG: '#ea9999',           // 채우지 못한 칸 - 좀 더 진한 빨강
   PICK_SERMON_BG: '#ffe599',    // 이름 체크: 설교자 줄 - 노랑
   PICK_OTHER_BG: '#d9ead3',     // 이름 체크: 현관안내 - 연한 초록

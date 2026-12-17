@@ -421,7 +421,7 @@ test("달력에 '휴일' 을 적으면 휴일 명단에서 순서대로 들어�
   assert.strictEqual(String(sh.getRange(blk(2) + SUB, 4).getValue()), '');
 });
 
-test('휴일 칸은 연한 빨강으로 칠한다', () => {
+test('휴일 칸은 따로 색칠하지 않고 메모만 남긴다', () => {
   const { ctx, ss } = prepared(fullRotations());
   ctx.ceRenderCalendar(2026, 9);
   const cal = ss.getSheetByName('달력(예외자)');
@@ -430,10 +430,14 @@ test('휴일 칸은 연한 빨강으로 칠한다', () => {
 
   ctx.ceGenerateMonth(2026, 9);
   const sh = ss.getSheetByName('2026-09');
-  // 9/16 은 셋째 블록(Date 줄 13행): 설교자 14행, 기도 백업 16·17행
-  assert.strictEqual(sh.getRange(blk(2) + 1, 4).getBackground(), '#f4cccc');
-  assert.strictEqual(sh.getRange(blk(2) + SUB, 4).getBackground(), '#f4cccc');
-  assert.strictEqual(sh.getRange(blk(2) + SUB + 1, 4).getBackground(), '#f4cccc');
+  // 9/16(수) 은 셋째 블록: 같은 줄 9/15(화) 칸과 바탕색이 같다 (설교자 줄은 회색 띠, 기도 백업 줄은 바탕 없음)
+  for (const r of [blk(2) + 1, blk(2) + PAS, blk(2) + SUB, blk(2) + SUB + 1]) {
+    assert.strictEqual(sh.getRange(r, 4).getBackground(), sh.getRange(r, 3).getBackground(), r + '줄 9/16 칸 색');
+  }
+  assert.strictEqual(sh.getRange(blk(2) + 1, 4).getBackground(), '#efefef');
+  assert.strictEqual(sh.getRange(blk(2) + SUB, 4).getBackground(), undefined);
+  assert.strictEqual(sh.notes.get((blk(2) + 1) + ',4'), '휴일 — 직접 입력하세요');
+  assert.strictEqual(sh.notes.get((blk(2) + SUB) + ',4'), '휴일 — 직접 입력하세요');
 });
 
 test('휴일 명단을 비워 두면 그 날은 빈 칸으로 남는다', () => {
@@ -1849,7 +1853,7 @@ test("'빈칸' 은 휴일 명단을 쓰지 않고 칸을 비운다", () => {
   assert.strictEqual(hol.sermon, '휴설1', '휴일은 휴일 명단에서 채운다');
   assert.strictEqual(blank.sermon, '', '빈칸은 아무도 세우지 않는다');
   assert.strictEqual(sh.notes.get(blank.row + ',' + blank.col), '빈칸 — 직접 입력하세요');
-  assert.strictEqual(sh.getRange(blank.row, blank.col).getBackground(), '#f4cccc');
+  assert.strictEqual(sh.getRange(blank.row, blank.col).getBackground(), '#efefef', '빈칸도 따로 칠하지 않는다 (설교자 줄 회색 띠 그대로)');
   // '전원 예외' 로 잘못 알리지 않는다
   assert.ok(out.warnings.join(' ').indexOf('2026-11-12') < 0, plain(out.warnings).join(' | '));
 });
