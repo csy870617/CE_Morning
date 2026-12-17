@@ -37,7 +37,8 @@ function onEdit(e) {
 
 /** 달력 탭의 연월 칸을 고치면 그 달로 다시 그립니다. */
 function ceOnCalendarMonthPick(e) {
-  if (e.range.getRow() !== CE_CAL.YM_ROW || e.range.getColumn() !== CE_CAL.YM_COL) return;
+  if (!(e.range.getRow() === CE_CAL.YM_ROW && e.range.getColumn() === CE_CAL.YM_COL) &&
+      !ceIsMovedMonthPicker(e.range)) return;
 
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   // 고른 값은 이벤트에 실려 오므로 칸을 다시 읽지 않습니다. (붙여넣기 등으로 없을 때만 읽음)
@@ -60,6 +61,19 @@ function ceOnCalendarMonthPick(e) {
   } catch (err) {
     ss.toast('달력을 그리지 못했습니다: ' + err.message, '달력', 8);
   }
+}
+
+/**
+ * 맨 위에 줄을 끼우거나 맨 앞에 열을 끼워 연월 칸이 B1 에서 밀려났어도, 그 칸에서 달을 고르면 받습니다.
+ * (그러면 달력을 틀부터 새로 그려 연월 칸이 B1 로 돌아옵니다)
+ * 맨 위 몇 줄·몇 칸만 보고, 왼쪽 칸이 '연월' 일 때만 그 칸으로 봅니다.
+ */
+function ceIsMovedMonthPicker(range) {
+  var row = range.getRow();
+  var col = range.getColumn();
+  if (row > CE_CAL.HEAD_ROW || col < 2 || col > CE_CAL.YM_COL + 2) return false;
+  if (range.getNumRows() !== 1 || range.getNumColumns() !== 1) return false;
+  return String(range.getSheet().getRange(row, col - 1).getValue()).trim() === '연월';
 }
 
 /**

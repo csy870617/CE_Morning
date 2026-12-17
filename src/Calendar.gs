@@ -174,7 +174,11 @@ function ceCalendarGridExceptions(grid, ym) {
       var cell = weeks[w][c];
       if (!cell.inMonth) continue;
       var entries = ceParseNameCell(row[c]);
+      var seen = {};             // 한 칸에 같은 이름을 두 번 적어도 한 번만 저장합니다
       for (var i = 0; i < entries.length; i++) {
+        var k = entries[i].name + '|' + entries[i].role;
+        if (seen[k]) continue;
+        seen[k] = true;
         out.push({ name: entries[i].name, start: cell.iso, end: cell.iso, role: entries[i].role });
       }
     }
@@ -197,15 +201,36 @@ function ceReadCalendarExceptions(ym) {
 /**
  * 읽어 둔 격자의 날짜 칸이 ym 달 날짜 그대로 제자리에 있는지.
  * 달력 탭에 줄이나 열을 끼워 넣거나 지우면 이름 칸 자리가 어긋나, 날짜 숫자를 이름으로 읽게 됩니다.
+ *
+ * 날짜 칸 하나를 실수로 지우거나 그 칸에 이름을 적은 것은 어긋남으로 보지 않습니다
+ * (그것 때문에 그 달에 새로 적은 내용을 다 버리면 안 되므로). 이럴 때만 어긋났다고 봅니다.
+ *  - 날짜 칸에 다른 날 숫자가 있다 (열이 밀림)
+ *  - 이름 칸에 숫자만 있다 (아래 날짜 줄이 올라옴)
+ *  - 어느 주 날짜 줄에 맞는 날이 하나도 없는데 글자가 적혀 있다 (이름 줄이 올라옴)
  */
 function ceCalendarGridMatches(grid, ym) {
   if (!grid || !ym) return false;
   var weeks = ceCalendarWeeks(ym.year, ym.month);
+  function isNumber(v) {
+    return typeof v === 'number' || /^\s*\d{1,2}\s*$/.test(String(v == null ? '' : v));
+  }
   for (var w = 0; w < weeks.length; w++) {
-    var row = grid[CE_CAL.FIRST_WEEK_ROW - 1 + w * 2] || [];
+    var dateRow = grid[CE_CAL.FIRST_WEEK_ROW - 1 + w * 2] || [];
+    var nameRow = grid[CE_CAL.FIRST_WEEK_ROW + w * 2] || [];
+    var matched = 0;
+    var text = false;
     for (var c = 0; c < CE_CAL.COLS; c++) {
-      if (weeks[w][c].inMonth && Number(row[c]) !== weeks[w][c].day) return false;
+      if (!weeks[w][c].inMonth) continue;
+      var v = dateRow[c];
+      if (isNumber(v)) {
+        if (Number(v) !== weeks[w][c].day) return false;
+        matched++;
+      } else if (String(v == null ? '' : v).trim()) {
+        text = true;
+      }
+      if (isNumber(nameRow[c])) return false;
     }
+    if (!matched && text) return false;
   }
   return true;
 }
@@ -260,7 +285,8 @@ function ceDrawCalendarFrame(sh, loadingText) {
   sh.clear();
   sh.clearNotes();
   // 예전 달력은 달마다 병합이 달랐으므로 먼저 풉니다.
-  sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns()).breakApart();
+  // 줄·열을 끼워 밀려난 연월 드롭다운도 걷어 내고, 아래에서 B1 에 다시 겁니다.
+  sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns()).breakApart().clearDataValidations();
 
   sh.getRange(CE_CAL.YM_ROW, 1).setValue('연월').setFontWeight('bold');
   sh.getRange(CE_CAL.YM_ROW, CE_CAL.YM_COL).setNumberFormat('@')

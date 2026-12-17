@@ -3202,4 +3202,166 @@ test('리셋한 달 표의 나뉜 토요일 기도 백업을 손으로 고쳤으
   assert.strictEqual(String(sep._get(last, 9)), '(30)', '현관안내는 9/30 몫만');
 });
 
+/* ---------- 마지막 점검(시나리오 시험)에서 찾은 문제들 ---------- */
+
+test('달력 날짜 칸 하나를 지우거나 그 칸에 이름을 적어도, 그 달에 적은 다른 이름은 저장된다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceRenderCalendar(2026, 9);
+  const cal = ss.getSheetByName('달력(예외자)');
+  for (const d of [3, 10, 17]) { const c = findDayCell(cal, d); cal._set(c.row, c.col, '설4'); }
+  const c15 = findDayCell(cal, 15);
+  cal._set(c15.row - 1, c15.col, '설2');            // 날짜 칸(15)에 이름을 잘못 적음
+  const c22 = findDayCell(cal, 22);
+  cal._set(c22.row - 1, c22.col, '');               // 날짜 칸(22)을 지움
+  pickMonth(ctx, ss, '2026-10');
+  const stored = plain(ctx.ceReadStoredExceptions()).map(e => e.start.slice(8) + e.name);
+  assert.deepStrictEqual(stored, ['03설4', '10설4', '17설4']);
+  assert.ok(ss.toasts[ss.toasts.length - 1].msg.indexOf('불러왔습니다') >= 0, '어긋났다고 하지 않는다');
+  pickMonth(ctx, ss, '2026-09');
+  assert.strictEqual(String(cal._get(c15.row - 1, c15.col)), '15', '날짜 칸은 다시 그려진다');
+  assert.strictEqual(String(cal._get(c22.row - 1, c22.col)), '22');
+});
+
+test('달력 맨 위에 줄을 끼워 연월 칸이 밀려나도, 그 칸에서 달을 고르면 달력이 제자리로 다시 그려진다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceRenderCalendar(2026, 9);
+  const cal = ss.getSheetByName('달력(예외자)');
+  const shift = m => { const out = new Map(); for (const [k, v] of m) { const [r, c] = k.split(',').map(Number); out.set((r + 1) + ',' + c, v); } return out; };
+  cal.cells = shift(cal.cells); cal.validations = shift(cal.validations);   // 1줄 위에 줄 하나 끼움
+  assert.strictEqual(ctx.ceSaveCalendar(), -1, '전제: 어긋남');
+  cal._set(2, 2, '2026-09');
+  ctx.onEdit({ range: cal.getRange(2, 2), value: '2026-09' });
+  assert.strictEqual(String(cal._get(1, 2)), '2026-09');
+  assert.deepStrictEqual([...cal.validations.keys()], ['1,2'], '드롭다운은 B1 하나만');
+  assert.ok(ctx.ceSaveCalendar() >= 0, '다시 제자리');
+});
+
+test('배정표 블록 안 줄 하나를 지우면 다음 주 날짜를 이름으로 읽지 않고, 새로 만들기 전에 묻는다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceGenerateMonth(2026, 9);
+  ss.getSheetByName('2026-09').deleteRow(14);       // 셋째 주 '기도 백업' 둘째 줄
+  assert.strictEqual(ctx.ceReadMonthCellsNow('2026-09'), null);
+  let info = null;
+  ctx.ceGenerateMonth(2026, 9, { keepUntil: '2026-09-30', confirm: (ch, i) => { info = plain(i); return false; } });
+  assert.ok(info && info.unreadable);
+});
+
+test("다음 달 달력에 그 주 토요일 '휴일(현관안내)' 를 적어도, 지난달 표에 적힌 두 사람이 다음 주에 또 서지 않는다", () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceGenerateMonth(2026, 9);
+  ctx.ceWriteStoredExceptions([{ name: '휴일', start: '2026-10-03', end: '2026-10-03', role: ctx.CE_ROLE.USHER }]);
+  const out = ctx.ceGenerateMonth(2026, 10);
+  const oct = ss.getSheetByName('2026-10');
+  const wk = b => [oct._get(b + 1, 9), oct._get(b + 2, 9)].map(String).join(',');
+  assert.strictEqual(wk(3), '안2,안3', '9/28 주는 9월 표 그대로');
+  assert.strictEqual(wk(7), '안4,안5', '다음 주는 그 다음 두 사람');
+  assert.ok(plain(out.notes).some(n => n.indexOf('9/30 주 현관안내는 [2026-09] 표에 적힌 사람을 그대로') === 0), plain(out.notes).join('\n'));
+});
+
+test('리셋한 달이 월요일·화요일에 시작해도, 앞 달 표 마지막 줄에 남은 예전 이름을 알려 준다', () => {
+  for (const [y, m, prev, days] of [[2026, 12, '2026-11', '12/1~12/5'], [2027, 2, '2027-01', '2/1~2/6']]) {
+    const { ctx } = prepared(fullRotations());
+    for (let k = 9; k <= 12; k++) ctx.ceGenerateMonth(2026, k);
+    if (y === 2027) ctx.ceGenerateMonth(2027, 1);
+    ctx.ceSetRestartMonth(y, m);
+    const out = ctx.ceGenerateMonth(y, m);
+    const note = plain(out.notes).filter(n => n.indexOf('[' + prev + '] 표 마지막 줄의 ' + days + ' 칸에는 예전(리셋 전) 이름') === 0)[0];
+    assert.ok(note && note.indexOf('[' + prev + '] 도 다시 만들어 주세요') > 0, plain(out.notes).join('\n'));
+    ctx.ceGenerateMonth(Number(prev.slice(0, 4)), Number(prev.slice(5, 7)), { keepUntil: prev + '-15' });
+    const again = ctx.ceGenerateMonth(y, m);
+    assert.ok(!plain(again.notes).some(n => n.indexOf('표 마지막 줄') >= 0), '앞 달을 다시 만들면 알림이 없어진다');
+  }
+});
+
+test('다음 달을 다시 만들어 그 달 첫 주가 바뀌면, 앞 달 표 마지막 줄도 다시 만들라고 알려 준다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceGenerateMonth(2026, 9);
+  ctx.ceGenerateMonth(2026, 10);
+  const sep = ss.getSheetByName('2026-09');
+  const last = lastWeekRow(sep);
+  const who = String(sep._get(last + 1, 5));          // 10/1(목) 설교자 (9월 표 마지막 줄)
+  ctx.ceWriteStoredExceptions([{ name: who, start: '2026-10-01', end: '2026-10-01', role: ctx.CE_ROLE.ALL }]);
+  const oct = ctx.ceGenerateMonth(2026, 10, { keepUntil: '2026-09-30' });
+  const now = String(ss.getSheetByName('2026-10')._get(4, 5));
+  assert.notStrictEqual(now, who, '전제: 10월 표의 10/1 이 바뀜');
+  assert.ok(plain(oct.notes).some(n => n.indexOf('[2026-09] 표 마지막 줄의 10/1') === 0 &&
+    n.indexOf('이 표와 다른 예전 이름') > 0 && n.indexOf('[2026-09] 도 다시 만들어 주세요') > 0), plain(oct.notes).join('\n'));
+  ctx.ceGenerateMonth(2026, 9, { keepUntil: '2026-09-30' });
+  assert.strictEqual(String(sep._get(lastWeekRow(sep) + 1, 5)), now, '9월 표도 10월 표를 따른다');
+  const again = ctx.ceGenerateMonth(2026, 10, { keepUntil: '2026-09-30' });
+  assert.ok(!plain(again.notes).some(n => n.indexOf('표 마지막 줄') >= 0), plain(again.notes).join('\n'));
+});
+
+test('이름 체크 목록은 표에 실제로 적은 이름으로 만든다 (이웃 달 표에서 따온 칸 포함)', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceGenerateMonth(2026, 9);
+  ctx.ceGenerateMonth(2026, 10);
+  const oct = ss.getSheetByName('2026-10');
+  oct._set(4, 7, '손님');                             // 10/3(토) 설교자를 손으로 바꿈 (10월 표가 주인)
+  ctx.ceGenerateMonth(2026, 9, { keepUntil: '2026-09-30' });
+  const sep = ss.getSheetByName('2026-09');
+  const last = lastWeekRow(sep);
+  assert.strictEqual(String(sep._get(last + 1, 7)), '손님', '9월 표의 10/3 은 10월 표를 따른다');
+  const listed = [];
+  for (let r = last + 4; r < last + 30; r++) for (let c = 2; c <= 7; c++) listed.push(String(sep._get(r, c)));
+  assert.ok(listed.indexOf('손님') >= 0, '표에 보이는 이름은 체크 목록에도 있다');
+});
+
+test('그 주 수요일이 지나 그 주 기도 백업을 그대로 둘 때, 토요일에 빠진다고 적힌 사람이 있으면 알려 준다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceGenerateMonth(2026, 9);
+  const sep = ss.getSheetByName('2026-09');
+  const who = String(sep._get(9, 7));                 // 9/12(토) 기도 백업 첫 사람
+  ctx.ceWriteStoredExceptions([{ name: who, start: '2026-09-12', end: '2026-09-12', role: ctx.CE_ROLE.ALL }]);
+  const out = ctx.ceGenerateMonth(2026, 9, { keepUntil: '2026-09-10' });
+  assert.ok(plain(out.notes).some(n => n.indexOf('9/12(토) 기도 백업 ' + who + ' 님은 달력에 빠진다고') === 0), plain(out.notes).join('\n'));
+});
+
+test('리셋 전에 만든 앞 달 표의 나뉜 주 현관안내 머리글이 1일 뒤 날까지 적혀 있으면, 앞 달도 다시 만들라고 알려 준다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  for (let k = 9; k <= 12; k++) ctx.ceGenerateMonth(2026, k);
+  const dec = ss.getSheetByName('2026-12');
+  const last = lastWeekRow(dec);
+  assert.strictEqual(String(dec._get(last, 9)), '(30,2)', '전제: 리셋 전 12월 표는 1/2 까지 맡음');
+  ctx.ceSetRestartMonth(2027, 1);
+  const jan = ctx.ceGenerateMonth(2027, 1);
+  assert.ok(plain(jan.notes).some(n => /\[2026-12\] 표 마지막 줄의 [^칸]*1\/2 칸에는 예전\(리셋 전\) 이름/.test(n)), plain(jan.notes).join('\n'));
+  ctx.ceGenerateMonth(2026, 12, { keepUntil: '2026-12-17' });
+  assert.strictEqual(String(dec._get(lastWeekRow(dec), 9)), '(30)');
+  const again = ctx.ceGenerateMonth(2027, 1);
+  assert.ok(!plain(again.notes).some(n => n.indexOf('표 마지막 줄') >= 0), plain(again.notes).join('\n'));
+});
+
+test('달력 한 칸에 같은 이름을 두 번 적어도 한 번만 저장한다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceRenderCalendar(2026, 9);
+  const cal = ss.getSheetByName('달력(예외자)');
+  const c = findDayCell(cal, 8);
+  cal._set(c.row, c.col, '설3, 설3, 설3(설교)');
+  pickMonth(ctx, ss, '2026-10');
+  const stored = plain(ctx.ceReadStoredExceptions()).map(e => e.start.slice(8) + e.name + e.role);
+  assert.deepStrictEqual(stored, ['08설3ALL', '08설3SERMON']);
+});
+
+test('맞바꾼 두 날이 오늘을 사이에 두었을 때, 그 사이 날에 휴가를 적으면 그날은 그대로 두지 않고 새로 배정한다', () => {
+  const lists = { '설교': ['설1(하프)', '설2', '설3'], '토요설교': ['토1'], '기도 백업': ['백1', '백2'],
+    '휴일(설교)': ['휴1'], '현관안내': ['안5', '안2', '안1', '안3', '백1', '안4', '안6', '백2'] };
+  const { ctx, ss } = prepared(lists);
+  pickMonth(ctx, ss, '2026-08');
+  ctx.ceWriteStoredExceptions([{ name: '설2', start: '2026-12-16', end: '2026-12-16', role: ctx.CE_ROLE.SERMON }]);
+  for (let k = 9; k <= 12; k++) ctx.ceGenerateMonth(2026, k);
+  const cells = plain(ctx.ceReadMonthCellsNow('2026-12'));
+  assert.ok(cells.swapPairs.some(p => p[0] === '2026-12-16' && p[1] === '2026-12-21'), '전제: 12/16 과 12/21 을 맞바꿈');
+  // 아무것도 안 바꾸면 맞바꾼 날(12/21)까지 그대로 둡니다
+  const same = ctx.ceGenerateMonth(2026, 12, { keepUntil: '2026-12-17', confirm: () => { throw new Error('바뀌는 칸 없어야 함'); } });
+  assert.ok(plain(same.notes)[0].indexOf('12/21 까지는') === 0, plain(same.notes)[0]);
+  const who = cells.days['2026-12-21'].preacher;
+  ctx.ceWriteStoredExceptions(plain(ctx.ceReadStoredExceptions())
+    .concat([{ name: who, start: '2026-12-21', end: '2026-12-21', role: ctx.CE_ROLE.ALL }]));
+  ctx.ceGenerateMonth(2026, 12, { keepUntil: '2026-12-17', confirm: () => true });
+  const now = plain(ctx.ceReadMonthCellsNow('2026-12'));
+  assert.notStrictEqual(now.days['2026-12-21'].preacher, who, '휴가 적은 사람은 12/21 에 남지 않는다');
+  assert.strictEqual(now.days['2026-12-17'].preacher, cells.days['2026-12-17'].preacher, '오늘까지는 그대로');
+});
+
 console.log('\n' + passed + ' passed');

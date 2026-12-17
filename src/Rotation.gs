@@ -925,8 +925,10 @@ function ceBuildSchedule(cfg, rotations, exceptions, endIso, monthPtr, opts) {
     }
     // '휴일(현관안내)' · '빈칸(현관안내)' 는 그 주 수요일이든 토요일이든 한 날에만 적어도 그 주를 비웁니다.
     uw.offUsher = false;
+    uw.blankUsher = false;          // '빈칸(현관안내)' 주: 손으로 적은 이름은 순번이 아닙니다
     for (var uo = 0; uo < uwDays.length; uo++) {
       if (ceIsHolidayForRoleOnly(uwDays[uo], CE_ROLE.USHER, ex)) uw.offUsher = true;
+      if (ceHasMark(uwDays[uo], CE_ROLE.USHER, ex, ceIsBlankName, true)) uw.blankUsher = true;
     }
     if (isFixedDay(uw.iso) && fixedHas('usher', uwWeek)) {
       // 이미 지난 주: 지금 표에 적힌 그대로. 순번은 쓰지 않습니다.
