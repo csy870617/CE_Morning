@@ -83,25 +83,36 @@ function ceIsMovedMonthPicker(range) {
  * 체크박스 칸만 값이 참·거짓(boolean)이고 표의 다른 칸은 글자나 숫자이므로,
  * 켜진 체크박스는 '값이 true 인 칸' 으로 찾습니다.
  * 스크립트가 고친 칸은 onEdit 을 다시 부르지 않으므로 서로 물리지 않습니다.
+ *
+ * 스크립트는 구글이 띄우는 데 1초쯤 걸립니다. 그 사이에도 색은 조건부 서식이 곧바로 새 사람으로
+ * 바꿔 보여 주도록, 새로 체크한 이름을 숨긴 K1 칸에 적어 둡니다 (ceApplyHighlightRule).
+ * 시트를 한 번만 읽고, 체크를 푸는 것부터 먼저 시트에 내보낸 뒤 나머지 일을 합니다.
  */
 function ceOnNamePick(e, sh) {
   if (!ceIsMonthSheetName(sh.getName())) return;
   if (e.range.getNumRows() !== 1 || e.range.getNumColumns() !== 1) return;
-  if (e.range.getValue() !== true) return;     // 체크를 풀 때는 할 일이 없습니다
+  if (e.value !== undefined && String(e.value).toUpperCase() !== 'TRUE') return;   // 체크를 풀 때는 할 일이 없습니다
 
   var row = e.range.getRow();
   var col = e.range.getColumn();
   var lastRow = sh.getLastRow();
-  var lastCol = sh.getLastColumn();
-  if (lastRow < 1 || lastCol < 1) return;
+  var lastCol = Math.max(sh.getLastColumn(), CE_OUT.PICK_COL);
+  if (lastRow < 1) return;
 
   var values = sh.getRange(1, 1, lastRow, lastCol).getValues();
+  // 빠르게 여러 번 누르면 앞선 onEdit 이 이 체크를 이미 풀었을 수 있습니다. 지금 칸 값으로 봅니다.
+  if (!values[row - 1] || values[row - 1][col - 1] !== true) return;
   for (var r = 0; r < values.length; r++) {
     for (var c = 0; c < values[r].length; c++) {
       if (r === row - 1 && c === col - 1) continue;
       if (values[r][c] === true) sh.getRange(r + 1, c + 1).setValue(false);
     }
   }
+  // 체크박스 바로 위 칸이 이름입니다.
+  var name = row > 1 ? values[row - 2][col - 1] : '';
+  var prevCell = values[CE_OUT.PICK_ROW - 1] ? values[CE_OUT.PICK_ROW - 1][CE_OUT.PICK_COL - 1] : '';
+  if (String(prevCell) !== String(name)) sh.getRange(CE_OUT.PICK_ROW, CE_OUT.PICK_COL).setValue(name);
+  SpreadsheetApp.flush();             // 푼 체크를 먼저 화면에 보냅니다
   ceRememberPick(sh.getName());
 }
 

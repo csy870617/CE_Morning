@@ -452,6 +452,7 @@ test('휴일 칸은 따로 색칠하지 않고 메모만 남긴다', () => {
   }
   assert.strictEqual(sh.getRange(blk(2) + 1, 4).getBackground(), '#efefef');
   assert.strictEqual(sh.notes.get((blk(2) + 1) + ',4'), '휴일 — 직접 입력하세요');
+  assert.strictEqual(sh.notes.get(blk(2) + ',4'), undefined, 'Date 칸에는 같은 메모를 또 붙이지 않는다');
   // I열 기도 백업 칸도 빨갛게 칠하지 않는다 (토요일 두 사람은 그대로)
   assert.notStrictEqual(sh.getRange(blk(2) + 1, BCOL).getBackground(), '#ea9999');
   assert.notStrictEqual(sh.getRange(blk(2) + 2, BCOL).getBackground(), '#ea9999');
@@ -1116,9 +1117,13 @@ test('설교자 줄은 노랑, 기도 백업(I열)은 하늘색, 현관안내(J�
   const sh = ss.getSheetByName('2026-09');
 
   const rules = sh.getConditionalFormatRules();
-  assert.strictEqual(rules.length, 4, '색깔별 규칙 셋 + 본문 칸 규칙 하나');
+  assert.strictEqual(rules.length, 5, '색깔별 규칙 셋 + 본문 칸 규칙 하나 + 곧 풀릴 체크를 흐리게 하는 규칙');
 
-  const yellow = rules[0], green = rules[1], blue = rules[2], passage = rules[3];
+  const yellow = rules[0], green = rules[1], blue = rules[2], passage = rules[3], stale = rules[4];
+  assert.strictEqual(stale.fontColor, '#cccccc', '곧 풀릴 체크박스는 흐린 회색 글자색');
+  assert.ok(!stale.background, '체크박스 칸 바탕은 칠하지 않는다');
+  // 이름 체크박스 줄(이름 둘: 김목사·이목사 → B~C)
+  assert.deepStrictEqual(plain(stale.ranges), ['B25:C25']);
   assert.strictEqual(yellow.background, '#ffe599', '노랑 규칙이 있어야 한다');
   assert.strictEqual(green.background, '#d9ead3', '연한 초록 규칙이 있어야 한다');
   assert.strictEqual(blue.background, '#cfe2f3', '하늘색 규칙이 있어야 한다');
@@ -1154,10 +1159,13 @@ test('조건식이 자리에 휘둘리지 않도록 지금 칸을 가리킨다',
   rules.slice(0, 3).forEach(r => {
     assert.ok(r.formula.indexOf('INDIRECT(ADDRESS(ROW(),COLUMN()))') > 0, r.formula);
   });
-  rules.forEach(r => {
+  rules.slice(0, 4).forEach(r => {
     assert.ok(r.formula.indexOf('COUNTIFS') > 0, r.formula);
     assert.ok(r.formula.indexOf('TRUE') > 0, r.formula);
+    // 체크가 둘 이상이면 숨긴 K1 칸의 '바로 전 이름' 은 칠하지 않는다
+    assert.ok(r.formula.indexOf('$K$1') > 0, r.formula);
   });
+  assert.ok(rules[4].formula.indexOf('$K$1') > 0 && rules[4].formula.indexOf('ROW()-1') > 0, rules[4].formula);
   // 이름 칸 세 규칙의 조건은 같고 색만 다르다
   assert.strictEqual(rules[0].formula, rules[1].formula);
   assert.strictEqual(rules[0].formula, rules[2].formula);
@@ -1168,9 +1176,10 @@ test('조건식이 자리에 휘둘리지 않도록 지금 칸을 가리킨다',
 
 /**
  * 조건부 서식을 시트에서처럼 계산해 '칠해지는 칸 → 색' 을 돌려줍니다. (한 칸에 규칙이 둘이면 앞 규칙)
- * 이 프로그램이 쓰는 꼴(AND / OR / COUNTIFS / INDIRECT(ADDRESS(ROW()±n,COLUMN())) / <>"")만 압니다.
+ * fonts(Map) 를 주면 글자색만 바꾸는 규칙(곧 풀릴 체크박스 흐리게)이 걸리는 칸도 담아 줍니다.
+ * 이 프로그램이 쓰는 꼴(AND / OR / COUNTIFS / COUNTIF / INDIRECT(ADDRESS(ROW()±n,COLUMN())) / $K$1 / = / <>)만 압니다.
  */
-function paintedCells(sh) {
+function paintedCells(sh, fonts) {
   const colNum = l => [...l].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
   const cellsOf = a1 => {
     const m = /^([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?$/.exec(a1);
@@ -1183,21 +1192,40 @@ function paintedCells(sh) {
     .replace(/INDIRECT\(ADDRESS\(ROW\(\)([+-]\d+)?,COLUMN\(\)\)\)/g, (_, off) => 'V(r' + (off || '') + ',c)')
     .replace(/COUNTIFS\(\$([A-Z]+)\$(\d+):\$([A-Z]+)\$\d+,(V\([^)]*\)),\$[A-Z]+\$(\d+):\$[A-Z]+\$\d+,TRUE\)/g,
       (_, a, nameRow, b, v, checkRow) => 'CI(' + colNum(a) + ',' + colNum(b) + ',' + nameRow + ',' + checkRow + ',' + v + ')')
-    .replace(/<>""/g, '!==""');
-  const V = (r, c) => String(sh._get(r, c));
+    .replace(/COUNTIF\(\$([A-Z]+)\$(\d+):\$([A-Z]+)\$\d+,TRUE\)/g, (_, a, row, b) => 'CT(' + colNum(a) + ',' + colNum(b) + ',' + row + ')')
+    .replace(/\$([A-Z]+)\$(\d+)/g, (_, a, row) => 'V(' + row + ',' + colNum(a) + ')')
+    .replace(/<>/g, '!==')
+    .replace(/([^!<>=])=([^=])/g, '$1===$2')
+    .replace(/TRUE/g, '"true"');
+  const V = (r, c) => String(sh._get(r, c) === undefined ? '' : sh._get(r, c));
   const CI = (a, b, nameRow, checkRow, v) => {
     let n = 0;
     for (let c = a; c <= b; c++) if (String(sh._get(nameRow, c)) === v && sh._get(checkRow, c) === true) n++;
     return n;
   };
+  const CT = (a, b, row) => {
+    let n = 0;
+    for (let c = a; c <= b; c++) if (sh._get(row, c) === true) n++;
+    return n;
+  };
   const AND = (...xs) => xs.every(Boolean), OR = (...xs) => xs.some(Boolean);
   const out = new Map();
   for (const rule of sh.getConditionalFormatRules()) {
-    const test = new Function('V', 'CI', 'AND', 'OR', 'r', 'c', 'return ' + toJs(rule.formula) + ';');
+    if (!rule.background) continue;            // 글자색만 바꾸는 규칙은 fadedChecks 에서
+    const test = new Function('V', 'CI', 'CT', 'AND', 'OR', 'r', 'c', 'return ' + toJs(rule.formula) + ';');
     for (const a1 of rule.ranges) {
       for (const [r, c] of cellsOf(a1)) {
         const key = r + ',' + c;
-        if (!out.has(key) && test(V, CI, AND, OR, r, c)) out.set(key, rule.background);
+        if (!out.has(key) && test(V, CI, CT, AND, OR, r, c)) out.set(key, rule.background);
+      }
+    }
+  }
+  if (fonts) {
+    for (const rule of sh.getConditionalFormatRules()) {
+      if (!rule.fontColor) continue;
+      const test = new Function('V', 'CI', 'CT', 'AND', 'OR', 'r', 'c', 'return ' + toJs(rule.formula) + ';');
+      for (const a1 of rule.ranges) {
+        for (const [r, c] of cellsOf(a1)) if (test(V, CI, CT, AND, OR, r, c)) fonts.set(r + ',' + c, rule.fontColor);
       }
     }
   }
@@ -1274,7 +1302,7 @@ test('다시 만들면 규칙이 겹쳐 쌓이지 않는다', () => {
   ctx.ceGenerateMonth(2026, 9);
   ctx.ceGenerateMonth(2026, 9);
   const sh = ss.getSheetByName('2026-09');
-  assert.strictEqual(sh.getConditionalFormatRules().length, 4);
+  assert.strictEqual(sh.getConditionalFormatRules().length, 5);
 });
 
 test('아래 설명줄은 이름 목록보다 뒤에 온다', () => {
@@ -1399,6 +1427,71 @@ function clickCheckbox(ctx, sh, cell, on) {
   sh._set(cell.row, cell.col, on === undefined ? true : on);
   ctx.onEdit({ range: sh.getRange(cell.row, cell.col) });
 }
+
+test('다른 사람을 체크하는 즉시(스크립트가 먼저 체크를 풀기 전에도) 색은 새 사람으로 바뀌고, 먼저 체크는 흐려진다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceGenerateMonth(2026, 9);
+  const sh = ss.getSheetByName('2026-09');
+  assert.ok(sh.hiddenColumns.has(11), 'K열(바로 전 이름 칸)은 숨긴다');
+  const boxes = checkboxCells(sh);
+  const a = boxes.find(b => b.name === '설1');
+  const b = boxes.find(b => b.name === '설2');
+  const cellsOf = (name, paint) => [...paint.keys()].filter(k => {
+    const [r, c] = k.split(',').map(Number);
+    return r < tableEnd(5) + 2 && String(sh._get(r, c)) === name;
+  });
+
+  clickCheckbox(ctx, sh, a);                       // 설1 체크 (onEdit 까지)
+  assert.strictEqual(String(sh._get(1, 11)), '설1', 'K1 에 지금 체크한 이름');
+  let paint = paintedCells(sh);
+  assert.ok(cellsOf('설1', paint).length > 0, '설1 칸이 칠해진다');
+
+  // 설2 를 체크한 순간: onEdit 이 아직 안 돌아 둘 다 켜져 있어도
+  sh._set(b.row, b.col, true);
+  const fonts = new Map();
+  paint = paintedCells(sh, fonts);
+  assert.strictEqual(cellsOf('설1', paint).length, 0, '먼저 사람 색은 곧바로 사라진다');
+  assert.ok(cellsOf('설2', paint).length > 0, '새 사람 색은 곧바로 나온다');
+  assert.strictEqual(fonts.get(a.row + ',' + a.col), '#cccccc', '먼저 체크박스는 곧바로 흐려진다');
+  assert.strictEqual(fonts.get(b.row + ',' + b.col), undefined, '새 체크박스는 그대로');
+
+  // 이어서 onEdit 이 돌면 먼저 체크가 풀리고, 색은 그대로 새 사람
+  ctx.onEdit({ range: sh.getRange(b.row, b.col), value: 'TRUE' });
+  assert.strictEqual(sh._get(a.row, a.col), false);
+  assert.strictEqual(String(sh._get(1, 11)), '설2');
+  const fonts2 = new Map();
+  paint = paintedCells(sh, fonts2);
+  assert.strictEqual(cellsOf('설1', paint).length, 0);
+  assert.ok(cellsOf('설2', paint).length > 0);
+  assert.strictEqual(fonts2.size, 0, '흐린 체크박스가 남지 않는다');
+});
+
+test('체크를 다 풀었다가 바로 전 사람을 다시 체크해도 칠해진다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceGenerateMonth(2026, 9);
+  const sh = ss.getSheetByName('2026-09');
+  const a = checkboxCells(sh).find(b => b.name === '설1');
+  clickCheckbox(ctx, sh, a);
+  clickCheckbox(ctx, sh, a, false);                // 같은 칸을 다시 눌러 풂
+  assert.strictEqual(paintedCells(sh).size, 0);
+  sh._set(a.row, a.col, true);                     // 다시 체크한 순간 (onEdit 전)
+  assert.ok([...paintedCells(sh).values()].length > 0, 'K1 에 같은 이름이 남아 있어도 하나만 켜져 있으면 칠한다');
+});
+
+test('빠르게 두 번 눌러 앞선 onEdit 이 이미 푼 체크면, 늦게 온 onEdit 은 아무것도 바꾸지 않는다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceGenerateMonth(2026, 9);
+  const sh = ss.getSheetByName('2026-09');
+  const boxes = checkboxCells(sh);
+  const [a, b] = [boxes[0], boxes[1]];
+  sh._set(a.row, a.col, true);
+  sh._set(b.row, b.col, true);
+  ctx.onEdit({ range: sh.getRange(b.row, b.col), value: 'TRUE' });   // b 의 onEdit 이 a 를 풂
+  ctx.onEdit({ range: sh.getRange(a.row, a.col), value: 'TRUE' });   // 늦게 온 a 의 onEdit
+  assert.strictEqual(sh._get(b.row, b.col), true, 'b 는 그대로 켜져 있다');
+  assert.strictEqual(sh._get(a.row, a.col), false);
+  assert.strictEqual(String(sh._get(1, 11)), b.name);
+});
 
 test('다른 사람을 체크하면 먼저 체크한 것이 풀린다', () => {
   const { ctx, ss } = prepared(fullRotations());
@@ -1807,6 +1900,8 @@ test("'빈칸' 은 휴일 명단을 쓰지 않고 칸을 비운다", () => {
   assert.strictEqual(hol.sermon, '휴설1', '휴일은 휴일 명단에서 채운다');
   assert.strictEqual(blank.sermon, '', '빈칸은 아무도 세우지 않는다');
   assert.strictEqual(sh.notes.get(blank.row + ',' + blank.col), '빈칸 — 직접 입력하세요');
+  assert.strictEqual(sh.notes.get((blank.row - 1) + ',' + blank.col), undefined, '빈칸 메모는 설교자 칸에만');
+  assert.strictEqual(sh.notes.get((hol.row - 1) + ',' + hol.col), undefined, '휴일 메모는 설교자 칸에만');
   assert.strictEqual(sh.getRange(blank.row, blank.col).getBackground(), '#efefef', '빈칸도 따로 칠하지 않는다 (설교자 줄 회색 띠 그대로)');
   // '전원 예외' 로 잘못 알리지 않는다
   assert.ok(out.warnings.join(' ').indexOf('2026-11-12') < 0, plain(out.warnings).join(' | '));

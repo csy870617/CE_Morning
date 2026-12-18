@@ -18,6 +18,8 @@ var CE_OUT = {
   FIRST_COL: 2,     // B열
   BACKUP_COL: 9,    // I열 - 기도백업(수,토). H열은 표와 떼어 놓는 빈 열입니다.
   USHER_COL: 10,    // J열 - 현관안내(수,토)
+  PICK_ROW: 1,      // K1 (숨긴 열) - 바로 전에 체크해 둔 이름. 새 이름을 체크하는 즉시 색이 바뀌게 씁니다.
+  PICK_COL: 11,
   DAY_WIDTH: 110    // 요일 칸과 기도 백업·현관안내 칸의 폭 (픽셀)
 };
 
@@ -1569,20 +1571,33 @@ function ceWriteNamePicker(sh, startRow, totalCols, grid, written) {
  * 규칙 하나가 여러 자리에 걸리므로, 조건식이 자리에 휘둘리지 않도록
  * INDIRECT(ADDRESS(ROW(),COLUMN())) 로 '지금 이 칸' 을 가리킵니다.
  * 본문 칸 규칙은 같은 방법으로 '지금 칸 바로 위 칸' 을 가리킵니다.
+ *
+ * 다른 사람을 체크하면 먼저 체크는 onEdit 이 풀어 주는데, 스크립트라 1초쯤 걸립니다.
+ * 그 사이에도 색은 곧바로 새 사람으로 바뀌도록, 체크가 둘 이상이면 숨긴 K1 칸에 적힌
+ * '바로 전에 체크한 이름' 은 칠하지 않고, 그 체크박스는 흐린 회색으로 보이게 합니다.
  */
 function ceApplyHighlightRule(sh, pairs, weekCount) {
-  // 지금 칸에서 off 줄 떨어진 칸의 이름이 체크돼 있는지
+  var from = ceColumnLetter(CE_OUT.FIRST_COL);
+  var prev = '$' + ceColumnLetter(CE_OUT.PICK_COL) + '$' + CE_OUT.PICK_ROW;   // $K$1
+  // 켜진 체크 수
+  var checkedCount = '(' + pairs.map(function (p) {
+    var to = ceColumnLetter(CE_OUT.FIRST_COL + p.count - 1);
+    return 'COUNTIF($' + from + '$' + p.checkRow + ':$' + to + '$' + p.checkRow + ',TRUE)';
+  }).join('+') + ')';
+  // 지금 칸에서 off 줄 떨어진 칸의 이름이 체크돼 있는지 (곧 풀릴 바로 전 체크는 빼고)
   function picked(off) {
     var cell = 'INDIRECT(ADDRESS(ROW()' + (off > 0 ? '+' + off : off < 0 ? String(off) : '') + ',COLUMN()))';
     var terms = pairs.map(function (p) {
-      var from = ceColumnLetter(CE_OUT.FIRST_COL);
       var to = ceColumnLetter(CE_OUT.FIRST_COL + p.count - 1);
       return 'COUNTIFS($' + from + '$' + p.nameRow + ':$' + to + '$' + p.nameRow + ',' + cell +
         ',$' + from + '$' + p.checkRow + ':$' + to + '$' + p.checkRow + ',TRUE)';
     });
-    return 'AND(' + cell + '<>"",(' + terms.join('+') + ')>0)';
+    return 'AND(' + cell + '<>"",(' + terms.join('+') + ')>0,OR(' + checkedCount + '<2,' + cell + '<>' + prev + '))';
   }
   var formula = '=' + picked(0);
+  // 체크박스 칸: 켜져 있지만 곧 풀릴 바로 전 체크면 흐리게
+  var staleCheck = '=AND(INDIRECT(ADDRESS(ROW(),COLUMN()))=TRUE,' + checkedCount + '>1,' +
+    'INDIRECT(ADDRESS(ROW()-1,COLUMN()))=' + prev + ')';
   // 본문 칸: 바로 위가 설교자입니다.
   var passageSermon = '=' + picked(1 - CE_OUT.PASSAGE_ROW);
 
@@ -1598,15 +1613,22 @@ function ceApplyHighlightRule(sh, pairs, weekCount) {
     passageRanges.push(sh.getRange(base + CE_OUT.PASSAGE_ROW, CE_OUT.FIRST_COL, 1, CE_OUT.COLS));
   }
   // 체크한 이름 칸도 함께 물듭니다. 설교자와 같은 색으로 둡니다.
+  var checkRanges = [];
   for (var i = 0; i < pairs.length; i++) {
     sermonRanges.push(sh.getRange(pairs[i].nameRow, CE_OUT.FIRST_COL, 1, pairs[i].count));
+    checkRanges.push(sh.getRange(pairs[i].checkRow, CE_OUT.FIRST_COL, 1, pairs[i].count));
   }
 
   sh.setConditionalFormatRules([
     ceHighlightRule(formula, CE_COLOR.PICK_SERMON_BG, sermonRanges),
     ceHighlightRule(formula, CE_COLOR.PICK_OTHER_BG, otherRanges),
     ceHighlightRule(formula, CE_COLOR.PICK_SUB_BG, subRanges),
-    ceHighlightRule(passageSermon, CE_COLOR.PICK_SERMON_BG, passageRanges)
+    ceHighlightRule(passageSermon, CE_COLOR.PICK_SERMON_BG, passageRanges),
+    SpreadsheetApp.newConditionalFormatRule()
+      .whenFormulaSatisfied(staleCheck)
+      .setFontColor(CE_COLOR.PICK_STALE)
+      .setRanges(checkRanges)
+      .build()
   ]);
 }
 
@@ -1736,11 +1758,8 @@ function ceWriteMonthSheet(year, month, grid, sched, cfg, rot, nbIn) {
       var info = sched.byIso[cellInfo.iso];
       if (!info) continue;
 
-      // 휴일·빈칸으로 잡은 칸에는 메모만 남깁니다 (색은 칠하지 않습니다).
+      // 휴일·빈칸으로 잡은 칸에는 설교자 칸에만 메모를 남깁니다 (색은 칠하지 않고, Date 칸에는 메모를 붙이지 않습니다).
       if (info.offSermon) ceMarkHoliday(sh, base + 1, col, info.blankSermon);
-      if (info.offSermon) {
-        sh.getRange(base, col).setNote(info.blankSermon ? '빈칸' : '휴일');
-      }
 
       // 설교자 줄 메모 (같은 요일 횟수 규칙: 월 1번, 다른 요일 2번)
       ceWriteNote(sh, base + 1, col, [info.dowNoteSermon, info.dowWarnSermon]);
@@ -1771,6 +1790,8 @@ function ceWriteMonthSheet(year, month, grid, sched, cfg, rot, nbIn) {
   }
 
   var pickerEnd = ceWriteNamePicker(sh, lastRow + 2, totalCols, grid, written);
+  // K열은 '바로 전에 체크한 이름' 을 적어 두는 칸이라 숨깁니다 (이름 체크 색이 곧바로 바뀌게 씁니다).
+  sh.hideColumns(CE_OUT.PICK_COL);
 
   var footRow = pickerEnd + 2;
   sh.getRange(footRow, 1, 1, totalCols).merge()

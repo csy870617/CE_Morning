@@ -1274,6 +1274,7 @@ var CE_COLOR = {
   PICK_SERMON_BG: '#ffe599',    // 이름 체크: 설교자 줄 - 노랑
   PICK_OTHER_BG: '#d9ead3',     // 이름 체크: 현관안내 - 연한 초록
   PICK_SUB_BG: '#cfe2f3',       // 이름 체크: 기도 백업 - 하늘색
+  PICK_STALE: '#cccccc',        // 이름 체크: 새 사람을 체크해 곧 풀릴 먼저 체크 (흐린 회색)
   OUT_OF_MONTH: '#999999',
   PASSAGE: '#3d5a80',           // 본문 줄 글자
   BORDER: '#b7b7b7'
@@ -2158,6 +2159,8 @@ var CE_OUT = {
   FIRST_COL: 2,     // B열
   BACKUP_COL: 9,    // I열 - 기도백업(수,토). H열은 표와 떼어 놓는 빈 열입니다.
   USHER_COL: 10,    // J열 - 현관안내(수,토)
+  PICK_ROW: 1,      // K1 (숨긴 열) - 바로 전에 체크해 둔 이름. 새 이름을 체크하는 즉시 색이 바뀌게 씁니다.
+  PICK_COL: 11,
   DAY_WIDTH: 110    // 요일 칸과 기도 백업·현관안내 칸의 폭 (픽셀)
 };
 
@@ -3709,20 +3712,33 @@ function ceWriteNamePicker(sh, startRow, totalCols, grid, written) {
  * 규칙 하나가 여러 자리에 걸리므로, 조건식이 자리에 휘둘리지 않도록
  * INDIRECT(ADDRESS(ROW(),COLUMN())) 로 '지금 이 칸' 을 가리킵니다.
  * 본문 칸 규칙은 같은 방법으로 '지금 칸 바로 위 칸' 을 가리킵니다.
+ *
+ * 다른 사람을 체크하면 먼저 체크는 onEdit 이 풀어 주는데, 스크립트라 1초쯤 걸립니다.
+ * 그 사이에도 색은 곧바로 새 사람으로 바뀌도록, 체크가 둘 이상이면 숨긴 K1 칸에 적힌
+ * '바로 전에 체크한 이름' 은 칠하지 않고, 그 체크박스는 흐린 회색으로 보이게 합니다.
  */
 function ceApplyHighlightRule(sh, pairs, weekCount) {
-  // 지금 칸에서 off 줄 떨어진 칸의 이름이 체크돼 있는지
+  var from = ceColumnLetter(CE_OUT.FIRST_COL);
+  var prev = '$' + ceColumnLetter(CE_OUT.PICK_COL) + '$' + CE_OUT.PICK_ROW;   // $K$1
+  // 켜진 체크 수
+  var checkedCount = '(' + pairs.map(function (p) {
+    var to = ceColumnLetter(CE_OUT.FIRST_COL + p.count - 1);
+    return 'COUNTIF($' + from + '$' + p.checkRow + ':$' + to + '$' + p.checkRow + ',TRUE)';
+  }).join('+') + ')';
+  // 지금 칸에서 off 줄 떨어진 칸의 이름이 체크돼 있는지 (곧 풀릴 바로 전 체크는 빼고)
   function picked(off) {
     var cell = 'INDIRECT(ADDRESS(ROW()' + (off > 0 ? '+' + off : off < 0 ? String(off) : '') + ',COLUMN()))';
     var terms = pairs.map(function (p) {
-      var from = ceColumnLetter(CE_OUT.FIRST_COL);
       var to = ceColumnLetter(CE_OUT.FIRST_COL + p.count - 1);
       return 'COUNTIFS($' + from + '$' + p.nameRow + ':$' + to + '$' + p.nameRow + ',' + cell +
         ',$' + from + '$' + p.checkRow + ':$' + to + '$' + p.checkRow + ',TRUE)';
     });
-    return 'AND(' + cell + '<>"",(' + terms.join('+') + ')>0)';
+    return 'AND(' + cell + '<>"",(' + terms.join('+') + ')>0,OR(' + checkedCount + '<2,' + cell + '<>' + prev + '))';
   }
   var formula = '=' + picked(0);
+  // 체크박스 칸: 켜져 있지만 곧 풀릴 바로 전 체크면 흐리게
+  var staleCheck = '=AND(INDIRECT(ADDRESS(ROW(),COLUMN()))=TRUE,' + checkedCount + '>1,' +
+    'INDIRECT(ADDRESS(ROW()-1,COLUMN()))=' + prev + ')';
   // 본문 칸: 바로 위가 설교자입니다.
   var passageSermon = '=' + picked(1 - CE_OUT.PASSAGE_ROW);
 
@@ -3738,15 +3754,22 @@ function ceApplyHighlightRule(sh, pairs, weekCount) {
     passageRanges.push(sh.getRange(base + CE_OUT.PASSAGE_ROW, CE_OUT.FIRST_COL, 1, CE_OUT.COLS));
   }
   // 체크한 이름 칸도 함께 물듭니다. 설교자와 같은 색으로 둡니다.
+  var checkRanges = [];
   for (var i = 0; i < pairs.length; i++) {
     sermonRanges.push(sh.getRange(pairs[i].nameRow, CE_OUT.FIRST_COL, 1, pairs[i].count));
+    checkRanges.push(sh.getRange(pairs[i].checkRow, CE_OUT.FIRST_COL, 1, pairs[i].count));
   }
 
   sh.setConditionalFormatRules([
     ceHighlightRule(formula, CE_COLOR.PICK_SERMON_BG, sermonRanges),
     ceHighlightRule(formula, CE_COLOR.PICK_OTHER_BG, otherRanges),
     ceHighlightRule(formula, CE_COLOR.PICK_SUB_BG, subRanges),
-    ceHighlightRule(passageSermon, CE_COLOR.PICK_SERMON_BG, passageRanges)
+    ceHighlightRule(passageSermon, CE_COLOR.PICK_SERMON_BG, passageRanges),
+    SpreadsheetApp.newConditionalFormatRule()
+      .whenFormulaSatisfied(staleCheck)
+      .setFontColor(CE_COLOR.PICK_STALE)
+      .setRanges(checkRanges)
+      .build()
   ]);
 }
 
@@ -3876,11 +3899,8 @@ function ceWriteMonthSheet(year, month, grid, sched, cfg, rot, nbIn) {
       var info = sched.byIso[cellInfo.iso];
       if (!info) continue;
 
-      // 휴일·빈칸으로 잡은 칸에는 메모만 남깁니다 (색은 칠하지 않습니다).
+      // 휴일·빈칸으로 잡은 칸에는 설교자 칸에만 메모를 남깁니다 (색은 칠하지 않고, Date 칸에는 메모를 붙이지 않습니다).
       if (info.offSermon) ceMarkHoliday(sh, base + 1, col, info.blankSermon);
-      if (info.offSermon) {
-        sh.getRange(base, col).setNote(info.blankSermon ? '빈칸' : '휴일');
-      }
 
       // 설교자 줄 메모 (같은 요일 횟수 규칙: 월 1번, 다른 요일 2번)
       ceWriteNote(sh, base + 1, col, [info.dowNoteSermon, info.dowWarnSermon]);
@@ -3911,6 +3931,8 @@ function ceWriteMonthSheet(year, month, grid, sched, cfg, rot, nbIn) {
   }
 
   var pickerEnd = ceWriteNamePicker(sh, lastRow + 2, totalCols, grid, written);
+  // K열은 '바로 전에 체크한 이름' 을 적어 두는 칸이라 숨깁니다 (이름 체크 색이 곧바로 바뀌게 씁니다).
+  sh.hideColumns(CE_OUT.PICK_COL);
 
   var footRow = pickerEnd + 2;
   sh.getRange(footRow, 1, 1, totalCols).merge()
@@ -4391,25 +4413,36 @@ function ceIsMovedMonthPicker(range) {
  * 체크박스 칸만 값이 참·거짓(boolean)이고 표의 다른 칸은 글자나 숫자이므로,
  * 켜진 체크박스는 '값이 true 인 칸' 으로 찾습니다.
  * 스크립트가 고친 칸은 onEdit 을 다시 부르지 않으므로 서로 물리지 않습니다.
+ *
+ * 스크립트는 구글이 띄우는 데 1초쯤 걸립니다. 그 사이에도 색은 조건부 서식이 곧바로 새 사람으로
+ * 바꿔 보여 주도록, 새로 체크한 이름을 숨긴 K1 칸에 적어 둡니다 (ceApplyHighlightRule).
+ * 시트를 한 번만 읽고, 체크를 푸는 것부터 먼저 시트에 내보낸 뒤 나머지 일을 합니다.
  */
 function ceOnNamePick(e, sh) {
   if (!ceIsMonthSheetName(sh.getName())) return;
   if (e.range.getNumRows() !== 1 || e.range.getNumColumns() !== 1) return;
-  if (e.range.getValue() !== true) return;     // 체크를 풀 때는 할 일이 없습니다
+  if (e.value !== undefined && String(e.value).toUpperCase() !== 'TRUE') return;   // 체크를 풀 때는 할 일이 없습니다
 
   var row = e.range.getRow();
   var col = e.range.getColumn();
   var lastRow = sh.getLastRow();
-  var lastCol = sh.getLastColumn();
-  if (lastRow < 1 || lastCol < 1) return;
+  var lastCol = Math.max(sh.getLastColumn(), CE_OUT.PICK_COL);
+  if (lastRow < 1) return;
 
   var values = sh.getRange(1, 1, lastRow, lastCol).getValues();
+  // 빠르게 여러 번 누르면 앞선 onEdit 이 이 체크를 이미 풀었을 수 있습니다. 지금 칸 값으로 봅니다.
+  if (!values[row - 1] || values[row - 1][col - 1] !== true) return;
   for (var r = 0; r < values.length; r++) {
     for (var c = 0; c < values[r].length; c++) {
       if (r === row - 1 && c === col - 1) continue;
       if (values[r][c] === true) sh.getRange(r + 1, c + 1).setValue(false);
     }
   }
+  // 체크박스 바로 위 칸이 이름입니다.
+  var name = row > 1 ? values[row - 2][col - 1] : '';
+  var prevCell = values[CE_OUT.PICK_ROW - 1] ? values[CE_OUT.PICK_ROW - 1][CE_OUT.PICK_COL - 1] : '';
+  if (String(prevCell) !== String(name)) sh.getRange(CE_OUT.PICK_ROW, CE_OUT.PICK_COL).setValue(name);
+  SpreadsheetApp.flush();             // 푼 체크를 먼저 화면에 보냅니다
   ceRememberPick(sh.getName());
 }
 

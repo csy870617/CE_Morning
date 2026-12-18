@@ -238,6 +238,8 @@ function makeSheet(name) {
     setConditionalFormatRules(rules) { sheet.conditionalRules = rules.slice(); return sheet; },
     getConditionalFormatRules: () => sheet.conditionalRules.slice(),
     clearNotes() { sheet.notes.clear(); return sheet; },
+    hiddenColumns: new Set(),
+    hideColumns(c, n) { for (let k = 0; k < (n || 1); k++) sheet.hiddenColumns.add(c + k); },
     columnWidths: new Map(),
     rowHeights: new Map(),
     setColumnWidth(c, w) { sheet.columnWidths.set(c, w); return sheet; },
@@ -332,10 +334,11 @@ function makeContext() {
         BorderStyle: { SOLID: 'SOLID' },
         ProtectionType: { SHEET: 'SHEET', RANGE: 'RANGE' },
         newConditionalFormatRule: () => {
-          const rule = { formula: null, background: null, ranges: [] };
+          const rule = { formula: null, background: null, fontColor: null, ranges: [] };
           const builder = {
             whenFormulaSatisfied(f) { rule.formula = f; return builder; },
             setBackground(c) { rule.background = c; return builder; },
+            setFontColor(c) { rule.fontColor = c; return builder; },
             setRanges(rs) { rule.ranges = rs.map(r => r.getA1Notation()); return builder; },
             build: () => rule
           };
