@@ -1,6 +1,9 @@
 /* 시트 없이 배정 결과를 미리 봅니다.
    node tools/preview.js [YYYY-MM] */
 const R = require('../src/Rotation.gs');
+// 본문 배정표(Passages.gs)는 Rotation.gs 의 날짜 함수를 함께 씁니다
+const passageCtx = Object.assign({}, R);
+require('vm').runInNewContext(require('fs').readFileSync(require('path').join(__dirname, '../src/Passages.gs'), 'utf8'), passageCtx);
 
 const arg = process.argv[2] || '2026-09';
 const [year, month] = arg.split('-').map(Number);
@@ -39,32 +42,38 @@ const ushersByWeek = {};
 sched.usherWeeks.forEach(w => { ushersByWeek[w.iso] = w; });
 
 console.log(`\n${year}년 ${month}월 새벽 설교자 및 백업   (기준일 ${cfg.anchor})\n`);
-console.log(pad('', 18) + ['월', '화', '수', '목', '금', '토'].map(d => pad(d, 12)).join('') +
-  '  |  ' + '현관안내(수,토)');
+console.log(pad('', 10) + ['월', '화', '수', '목', '금', '토'].map(d => pad(d, 12)).join('') +
+  '  |  ' + pad('기도백업(수,토)', 16) + '|  ' + '현관안내(수,토)');
 for (const week of grid.weeks) {
-  const rows = { Date: [], 설교자: [], '기도 백업': [], '': [] };
+  // 한 주 블록은 Date / 설교자 / 본문 세 줄, 기도 백업은 I열, 현관안내는 J열
+  const rows = { Date: [], 설교자: [], 본문: [] };
   let firstIso = '';
   const days = [];
+  const serving = [];
+  let pair = [];
   for (const cell of week) {
     const a = sched.byIso[cell.iso] || {};
     rows.Date.push(cell.inMonth ? cell.day : `(${cell.day})`);
     rows['설교자'].push((a.preacher || '-') + (a.dowNoteSermon ? '*' : ''));
-    const isBackup = R.ceBackupDows(cfg).includes(cell.dow);
-    const subs = isBackup ? (a.backups || []) : [];
-    rows['기도 백업'].push(subs[0] || '');
-    rows[''].push(subs[1] || '');   // 한 칸에 한 사람
-    if (isBackup) { if (!firstIso) firstIso = cell.iso; days.push(cell.day); }
+    rows['본문'].push(passageCtx.cePassageFor(cell.iso));
+    if (R.ceBackupDows(cfg).includes(cell.dow)) {
+      if (!firstIso) firstIso = cell.iso;
+      days.push(cell.day);
+      const subs = a.backups || [];
+      if (subs.length) { serving.push(cell.day); if (!pair.length) pair = subs; }
+    }
   }
   const w = ushersByWeek[firstIso] || { ushers: [] };
-  const side = [`(${days.join(',')})`].concat(w.ushers.length ? w.ushers : ['-', '-']);
+  const backupSide = [`(${(serving.length ? serving : days).join(',')})`].concat(pair.length ? pair.slice(0, 2) : ['-', '-']);
+  const usherSide = [`(${days.join(',')})`].concat(w.ushers.length ? w.ushers : ['-', '-']);
 
-  console.log('-'.repeat(90));
+  console.log('-'.repeat(110));
   Object.keys(rows).forEach((label, i) => {
-    console.log(pad(label, 18) + rows[label].map(v => pad(v, 12)).join('') +
-      '  |  ' + (side[i] || ''));
+    console.log(pad(label, 10) + rows[label].map(v => pad(v, 12)).join('') +
+      '  |  ' + pad(backupSide[i] || '', 16) + '|  ' + (usherSide[i] || ''));
   });
 }
-console.log('-'.repeat(90));
+console.log('-'.repeat(110));
 console.log('\n* 같은 요일 횟수(월요일 1번, 다른 요일 2번)를 넘어 다른 날과 순서를 바꾼 자리');
 console.log('휴일로 잡은 날은 설교자를 휴일(설교) 명단에서 넣고, 기도 백업은 비워 둡니다 (한목사)');
 console.log('토요일 설교는 토요설교 명단으로 따로 돕니다 (강목사·조전도사)');

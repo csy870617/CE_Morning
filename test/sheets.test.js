@@ -6,7 +6,7 @@ const path = require('path');
 const vm = require('vm');
 const { makeContext, apiStats } = require('./fakeSheets');
 
-const FILES = ['Rotation.gs', 'Passages.gs', 'Sheets.gs', 'Calendar.gs', 'Render.gs', 'Qt.gs', 'Setup.gs', 'Menu.gs'];
+const FILES = ['Rotation.gs', 'Passages.gs', 'Sheets.gs', 'Calendar.gs', 'Render.gs', 'Setup.gs', 'Menu.gs'];
 
 function load() {
   const made = makeContext();
@@ -73,11 +73,17 @@ function fullRotations() {
   };
 }
 
-/* 월별 표 한 주 블록: Date / 설교자 / 본문 / 기도 백업 두 줄 */
-const BLK = 5;                   // 블록 줄 수
+/* 월별 표 한 주 블록: Date / 설교자 / 본문. 기도 백업은 I열, 현관안내는 J열 */
+const BLK = 3;                   // 블록 줄 수
 const PAS = 2;                   // 블록 안 본문 줄 (base + 2)
-const SUB = 3;                   // 블록 안 기도 백업 첫 줄 (base + 3)
+const BCOL = 9;                  // I열 - 기도백업(수,토)
+const UCOL = 10;                 // J열 - 현관안내(수,토)
 const blk = w => 3 + w * BLK;    // w번째(0부터) 주 블록의 Date 줄
+
+/** 그 주(블록 Date 줄 base)의 기도 백업 두 사람 */
+function backupsAt(sh, base) {
+  return [String(sh._get(base + 1, BCOL)), String(sh._get(base + 2, BCOL))];
+}
 
 /** 월별 시트에서 한 줄을 읽어 옵니다. base 는 그 주 블록의 Date 줄. */
 function readRow(sheet, base, offset) {
@@ -324,12 +330,14 @@ test('월별 표를 끝까지 그린다', () => {
   assert.strictEqual(sh.getRange(1, 1).getValue(), '2026년 9월 새벽 설교자 및 백업');
   assert.deepStrictEqual(plain(sh.getRange(2, 2, 1, 6).getValues()[0]), ['월', '화', '수', '목', '금', '토']);
 
-  // 첫 주 블록: 3행 Date / 4행 설교자 / 5행 본문 / 6·7행 기도 백업(한 칸에 한 명)
+  // 첫 주 블록: 3행 Date / 4행 설교자 / 5행 본문. 기도 백업은 I열, 현관안내는 J열
   assert.strictEqual(sh.getRange(3, 1).getValue(), 'Date');
   assert.strictEqual(sh.getRange(4, 1).getValue(), '설교자');
   assert.strictEqual(sh.getRange(5, 1).getValue(), '본문');
-  assert.strictEqual(sh.getRange(6, 1).getValue(), '기도 백업');
-  assert.strictEqual(sh.getRange(8, 1).getValue(), 'Date', '다음 블록은 8행부터');
+  assert.strictEqual(sh.getRange(6, 1).getValue(), 'Date', '다음 블록은 6행부터');
+  for (let r = 1; r <= 17; r++) {
+    assert.ok(String(sh._get(r, 1)).indexOf('기도 백업') < 0, '날짜 칸에 기도 백업 줄이 남았다: ' + r);
+  }
   for (let r = 1; r <= 30; r++) {
     assert.ok(String(sh._get(r, 1)).indexOf('방송') < 0, '방송실 줄이 남았다: ' + r);
   }
@@ -340,14 +348,15 @@ test('월별 표를 끝까지 그린다', () => {
   assert.strictEqual(preachers[5], '토설1', '토요일은 토요설교 명단');
 
   assert.deepStrictEqual(plain(readRow(sh, 3, PAS)), ['', '', '', '', '', ''], '2026년은 본문 배정표 전이라 비어 있다');
-  assert.deepStrictEqual(plain(readRow(sh, 3, SUB)), ['', '', '백1', '', '', '백1'],
-    '기도 백업 첫째 줄');
-  assert.deepStrictEqual(plain(readRow(sh, 3, SUB + 1)), ['', '', '백2', '', '', '백2'],
-    '기도 백업 둘째 줄 (한 칸에 한 사람)');
+  // I열: 머리글 '기도백업(수,토)', 블록 Date 줄에 그 주 수·토 날짜, 아래 두 칸에 한 사람씩
+  assert.strictEqual(String(sh._get(2, BCOL)), '기도백업(수,토)');
+  assert.strictEqual(String(sh._get(3, BCOL)), '(2,5)');
+  assert.deepStrictEqual(plain(backupsAt(sh, 3)), ['백1', '백2'], '한 칸에 한 사람');
+  assert.strictEqual(String(sh._get(2, UCOL)), '현관안내(수,토)', '현관안내는 한 칸 오른쪽 J열');
   // 어느 칸에도 쉼표로 두 이름이 들어가지 않는다
-  for (let r = 3; r < 28; r++) {
-    for (let c = 2; c <= 9; c++) {
-      if (String(sh._get(r - 1 + 1, 1)) === 'Date' && c === 9) continue;   // I열 Date 줄은 '현관안내(수,토)' 제목
+  for (let r = 3; r < 20; r++) {
+    for (let c = 2; c <= UCOL; c++) {
+      if (String(sh._get(r, 1)) === 'Date' && c >= BCOL) continue;   // I·J열 Date 줄은 '(2, 5)' 같은 날짜
       assert.ok(String(sh._get(r, c)).indexOf(',') < 0, r + ',' + c + ' 칸에 이름이 둘');
     }
   }
@@ -355,14 +364,16 @@ test('월별 표를 끝까지 그린다', () => {
 
 /* ---------- 기도 백업: 한 주 두 사람이 수·토를 함께 ---------- */
 
-/** 월별 시트의 주 블록마다 [수요일 두 칸, 토요일 두 칸] 을 읽습니다. */
+/** 월별 시트의 주 블록마다 I열 기도 백업을 읽어 [수요일 두 사람, 토요일 두 사람] 으로 돌려줍니다.
+ *  I열 머리 칸의 날짜에 그 요일이 없으면 그날은 빈 두 칸입니다. */
 function backupPairs(sh) {
   const out = [];
   let base = 3;
   while (String(sh._get(base, 1)) === 'Date') {
-    const wed = [SUB, SUB + 1].map(k => String(sh._get(base + k, 4) || ''));
-    const sat = [SUB, SUB + 1].map(k => String(sh._get(base + k, 7) || ''));
-    out.push({ date: String(sh._get(base, 4)), wed, sat });
+    const days = String(sh._get(base, BCOL)).match(/\d+/g) || [];
+    const names = backupsAt(sh, base);
+    const on = col => days.indexOf(String(Number(sh._get(base, col)))) >= 0 ? names : ['', ''];
+    out.push({ date: String(sh._get(base, 4)), label: String(sh._get(base, BCOL)), wed: on(4), sat: on(7) });
     base += BLK;
   }
   return out;
@@ -414,11 +425,13 @@ test("달력에 '휴일' 을 적으면 휴일 명단에서 순서대로 들어�
 
   ctx.ceGenerateMonth(2026, 9);
   const sh = ss.getSheetByName('2026-09');
-  // 9/16 은 수요일 -> 셋째 블록(Date 줄 13행) 의 D열
+  // 9/16 은 수요일 -> 셋째 블록의 D열
   assert.strictEqual(String(sh.getRange(blk(2), 4).getValue()), '16');
   assert.strictEqual(String(sh.getRange(blk(2) + 1, 4).getValue()), '휴설1');
-  // 휴일에는 기도 백업을 비워 둡니다
-  assert.strictEqual(String(sh.getRange(blk(2) + SUB, 4).getValue()), '');
+  // 휴일에는 기도 백업을 비워 둡니다: I열 날짜에 16 이 빠지고 토요일 19 만 남는다
+  assert.strictEqual(String(sh._get(blk(2), BCOL)), '(19)');
+  assert.deepStrictEqual(plain(subsOn(sh, '2026-09', '2026-09-16')), ['', '']);
+  assert.ok(String(sh.notes.get(blk(2) + ',' + BCOL)).indexOf('9/16(수)') >= 0, sh.notes.get(blk(2) + ',' + BCOL));
 });
 
 test('휴일 칸은 따로 색칠하지 않고 메모만 남긴다', () => {
@@ -430,14 +443,15 @@ test('휴일 칸은 따로 색칠하지 않고 메모만 남긴다', () => {
 
   ctx.ceGenerateMonth(2026, 9);
   const sh = ss.getSheetByName('2026-09');
-  // 9/16(수) 은 셋째 블록: 같은 줄 9/15(화) 칸과 바탕색이 같다 (설교자 줄은 회색 띠, 기도 백업 줄은 바탕 없음)
-  for (const r of [blk(2) + 1, blk(2) + PAS, blk(2) + SUB, blk(2) + SUB + 1]) {
+  // 9/16(수) 은 셋째 블록: 같은 줄 9/15(화) 칸과 바탕색이 같다 (설교자 줄은 회색 띠, 본문 줄은 바탕 없음)
+  for (const r of [blk(2) + 1, blk(2) + PAS]) {
     assert.strictEqual(sh.getRange(r, 4).getBackground(), sh.getRange(r, 3).getBackground(), r + '줄 9/16 칸 색');
   }
   assert.strictEqual(sh.getRange(blk(2) + 1, 4).getBackground(), '#efefef');
-  assert.strictEqual(sh.getRange(blk(2) + SUB, 4).getBackground(), undefined);
   assert.strictEqual(sh.notes.get((blk(2) + 1) + ',4'), '휴일 — 직접 입력하세요');
-  assert.strictEqual(sh.notes.get((blk(2) + SUB) + ',4'), '휴일 — 직접 입력하세요');
+  // I열 기도 백업 칸도 빨갛게 칠하지 않는다 (토요일 두 사람은 그대로)
+  assert.notStrictEqual(sh.getRange(blk(2) + 1, BCOL).getBackground(), '#ea9999');
+  assert.notStrictEqual(sh.getRange(blk(2) + 2, BCOL).getBackground(), '#ea9999');
 });
 
 test('휴일 명단을 비워 두면 그 날은 빈 칸으로 남는다', () => {
@@ -506,7 +520,7 @@ test("이름 옆 '(하프)' 는 두 바퀴에 한 번만 선다", () => {
   assert.ok(got['나'] < got['가'] && got['나'] < got['다'], '(하프) 는 덜 선다: ' + JSON.stringify(got));
   // 표와 이름 칸 어디에도 '(하프)' 글자는 나오지 않는다
   for (let r = 1; r <= sh.getLastRow(); r++) {
-    for (let c = 1; c <= 9; c++) {
+    for (let c = 1; c <= UCOL; c++) {
       assert.ok(String(sh._get(r, c)).indexOf('하프') < 0, r + ',' + c + ' 칸에 (하프) 가 보인다');
     }
   }
@@ -539,48 +553,52 @@ test("'(하프)' 가 없으면 안내도 없다", () => {
   assert.ok(plain(out.notes).join('\n').indexOf('(하프)') < 0, plain(out.notes).join('\n'));
 });
 
-/* ---------- 현관안내 (I열) ---------- */
+/* ---------- 기도 백업 (I열) · 현관안내 (J열) ---------- */
 
-test("I열 머리글은 '현관안내(수,토)' 이고, 블록마다 수·토 날짜가 붙는다", () => {
+test("I열 머리글은 '기도백업(수,토)', J열 머리글은 '현관안내(수,토)' 이고, 블록마다 수·토 날짜가 붙는다", () => {
   const { ctx, ss } = prepared(fullRotations());
   ctx.ceGenerateMonth(2026, 9);
   const sh = ss.getSheetByName('2026-09');
-  assert.strictEqual(sh.getRange(2, 9).getValue(), '현관안내(수,토)');
-  assert.deepStrictEqual([0, 1, 2, 3, 4].map(blk).map(r => String(sh.getRange(r, 9).getValue())),
-    ['(2,5)', '(9,12)', '(16,19)', '(23,26)', '(30,3)']);
+  assert.strictEqual(sh.getRange(2, BCOL).getValue(), '기도백업(수,토)');
+  assert.strictEqual(sh.getRange(2, UCOL).getValue(), '현관안내(수,토)');
+  const labels = col => [0, 1, 2, 3, 4].map(blk).map(r => String(sh.getRange(r, col).getValue()));
+  assert.deepStrictEqual(labels(BCOL), ['(2,5)', '(9,12)', '(16,19)', '(23,26)', '(30,3)']);
+  assert.deepStrictEqual(labels(UCOL), ['(2,5)', '(9,12)', '(16,19)', '(23,26)', '(30,3)']);
+  // '(2)' 처럼 날이 하나일 때 숫자로 바뀌지 않도록 글자 서식
+  assert.strictEqual(sh.formats.get(blk(0) + ',' + BCOL), '@');
 });
 
-test('I열에는 블록마다 현관안내 두 명이 순서대로 들어간다', () => {
+test('J열에는 블록마다 현관안내 두 명이 순서대로 들어간다', () => {
   const { ctx, ss } = prepared(fullRotations());
   ctx.ceGenerateMonth(2026, 9);
   const sh = ss.getSheetByName('2026-09');
-  const read = base => [1, 2, 3, 4].map(i => String(sh.getRange(base + i, 9).getValue()));
-  // 블록이 다섯 줄이라 칸은 넷이지만 두 명만 세웁니다. 나머지는 비워 둡니다.
-  assert.deepStrictEqual(read(blk(0)), ['안1', '안2', '', '']);
-  assert.deepStrictEqual(read(blk(1)), ['안3', '안4', '', '']);
-  assert.deepStrictEqual(read(blk(2)), ['안5', '안6', '', '']);
+  // 블록이 세 줄이라 이름 칸은 둘
+  assert.deepStrictEqual(plain(ushersAt(sh, blk(0))), ['안1', '안2']);
+  assert.deepStrictEqual(plain(ushersAt(sh, blk(1))), ['안3', '안4']);
+  assert.deepStrictEqual(plain(ushersAt(sh, blk(2))), ['안5', '안6']);
 });
 
-test('I열 칸 색은 표와 같다', () => {
+test('I·J열 칸 색은 표와 같다', () => {
   const { ctx, ss } = prepared(fullRotations());
   ctx.ceGenerateMonth(2026, 9);
   const sh = ss.getSheetByName('2026-09');
-  // 머리글 줄과 블록 다섯 줄 모두 B열(표) 과 같은 바탕색
+  // 머리글 줄과 블록 세 줄 모두 B열(표) 과 같은 바탕색
   [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].forEach(r => {
-    assert.strictEqual(sh.backgrounds.get(r + ',9'), sh.backgrounds.get(r + ',2'),
-      r + '행 I열 색이 표와 다르다');
+    [BCOL, UCOL].forEach(c => {
+      assert.strictEqual(sh.backgrounds.get(r + ',' + c), sh.backgrounds.get(r + ',2'),
+        r + '행 ' + c + '열 색이 표와 다르다');
+    });
   });
 });
 
-test('I열 현관안내에 그 주 수요/토요 서브 이름이 들어가지 않는다', () => {
+test('J열 현관안내에 그 주 기도 백업 이름이 들어가지 않는다', () => {
   const { ctx, ss } = prepared(fullRotations());
   ctx.ceGenerateMonth(2026, 9);
   const sh = ss.getSheetByName('2026-09');
 
-  // 블록마다 Date 줄은 3, 8, 13, 18, 23. 기도 백업 두 줄은 base+3, base+4.
   [0, 1, 2, 3, 4].map(blk).forEach(base => {
-    const special = sh.getRange(base + SUB, 2, 2, 6).getValues().flat().map(v => String(v)).filter(Boolean);
-    const ushers = [1, 2, 3, 4].map(i => String(sh.getRange(base + i, 9).getValue()));
+    const special = backupsAt(sh, base).filter(Boolean);
+    const ushers = ushersAt(sh, base);
     special.forEach(name => {
       assert.ok(ushers.indexOf(name) < 0,
         base + '행 블록: ' + name + ' 이 수요/토요 서브와 현관안내에 함께 들어갔다');
@@ -596,12 +614,12 @@ test('겹침을 빼서 두 명을 못 채우면 그 칸에 이유를 적는다',
   ctx.ceGenerateMonth(2026, 9);
   const sh = ss.getSheetByName('2026-09');
 
-  assert.strictEqual(String(sh.getRange(4, 9).getValue()), '안3');
-  assert.strictEqual(String(sh.getRange(5, 9).getValue()), '');
-  const note = String(sh.notes.get('5,9') || '');
+  assert.strictEqual(String(sh.getRange(4, UCOL).getValue()), '안3');
+  assert.strictEqual(String(sh.getRange(5, UCOL).getValue()), '');
+  const note = String(sh.notes.get('5,' + UCOL) || '');
   assert.ok(note.indexOf('두 명 다 채우지 못했습니다') >= 0, note);
   assert.ok(note.indexOf('기도 백업') >= 0, '왜 못 채웠는지 적어야 한다: ' + note);
-  assert.strictEqual(sh.getRange(5, 9).getBackground(), '#ea9999');
+  assert.strictEqual(sh.getRange(5, UCOL).getBackground(), '#ea9999');
 });
 
 test('현관안내 명단이 비면 안내만 하고 표는 그린다', () => {
@@ -610,8 +628,8 @@ test('현관안내 명단이 비면 안내만 하고 표는 그린다', () => {
   const { ctx, ss } = prepared(rots);
   const out = ctx.ceGenerateMonth(2026, 9);
   const sh = ss.getSheetByName('2026-09');
-  assert.strictEqual(sh.getRange(2, 9).getValue(), '현관안내(수,토)');
-  assert.strictEqual(String(sh.getRange(4, 9).getValue()), '');
+  assert.strictEqual(sh.getRange(2, UCOL).getValue(), '현관안내(수,토)');
+  assert.strictEqual(String(sh.getRange(4, UCOL).getValue()), '');
   assert.ok(out.notes.join(' ').indexOf('현관안내') >= 0, plain(out.notes).join(' '));
 });
 
@@ -619,7 +637,7 @@ test('마지막 주까지 다섯 블록이 다 그려진다', () => {
   const { ctx, ss } = prepared({ '설교': ['김목사', '이목사'] });
   ctx.ceGenerateMonth(2026, 9);
   const sh = ss.getSheetByName('2026-09');
-  // 5주 x 5줄, 3행부터 -> 마지막 블록의 Date 줄은 23행
+  // 5주 x 3줄, 3행부터 -> 마지막 블록의 Date 줄은 15행
   assert.deepStrictEqual(plain(readRow(sh, blk(4), 0)), ['28', '29', '30', '1', '2', '3']);
   assert.ok(String(sh.getRange(blk(4) + 1, 2).getValue()).length > 0);
   assert.strictEqual(String(sh.getRange(blk(5), 1).getValue()), '', '여섯째 블록은 없다');
@@ -852,10 +870,8 @@ test("새벽예배 요일에 '토' 가 없으면 그 이유를 알려 준다", (
   const sh = ss.getSheetByName('2026-09');
   assert.strictEqual(String(sh.getRange(4, 7).getValue()), '', '토요일 설교자 칸');
   // 기도 백업은 새벽예배와 무관하므로 그대로 들어간다 (수요일과 같은 두 사람)
-  assert.strictEqual(String(sh.getRange(3 + SUB, 4).getValue()), '오권사');
-  assert.strictEqual(String(sh.getRange(3 + SUB + 1, 4).getValue()), '서집사');
-  assert.strictEqual(String(sh.getRange(3 + SUB, 7).getValue()), '오권사');
-  assert.strictEqual(String(sh.getRange(3 + SUB + 1, 7).getValue()), '서집사');
+  assert.strictEqual(String(sh._get(3, BCOL)), '(2,5)');
+  assert.deepStrictEqual(plain(backupsAt(sh, 3)), ['오권사', '서집사']);
 });
 
 
@@ -1091,43 +1107,41 @@ test('이름은 가나다 순이고 중복이 없다', () => {
   assert.deepStrictEqual(plain(shown), ['김목사', '박집사', '한목사']);
 });
 
-test('설교자 줄은 노랑, 서브는 하늘색, 나머지는 연한 초록 규칙이 걸린다', () => {
+test('설교자 줄은 노랑, 기도 백업(I열)은 하늘색, 현관안내(J열)는 연한 초록 규칙이 걸린다', () => {
   const { ctx, ss } = prepared({ '설교': ['김목사', '이목사'] });
   ctx.ceGenerateMonth(2026, 9);
   const sh = ss.getSheetByName('2026-09');
 
   const rules = sh.getConditionalFormatRules();
-  assert.strictEqual(rules.length, 5, '색깔별 규칙 셋 + 본문 칸 규칙 둘');
+  assert.strictEqual(rules.length, 4, '색깔별 규칙 셋 + 본문 칸 규칙 하나');
 
-  // 이름 칸 규칙 셋 (본문 칸 규칙 둘은 아래 시험에서 따로 봅니다)
-  const yellow = rules[0], green = rules[1], blue = rules[2];
+  const yellow = rules[0], green = rules[1], blue = rules[2], passage = rules[3];
   assert.strictEqual(yellow.background, '#ffe599', '노랑 규칙이 있어야 한다');
   assert.strictEqual(green.background, '#d9ead3', '연한 초록 규칙이 있어야 한다');
   assert.strictEqual(blue.background, '#cfe2f3', '하늘색 규칙이 있어야 한다');
-  assert.ok(blue, '하늘색 규칙이 있어야 한다');
-  // 기도 백업 두 줄은 하늘색
-  ['B6:G7', 'B11:G12', 'B16:G17', 'B21:G22', 'B26:G27'].forEach(r => {
-    assert.ok(blue.ranges.indexOf(r) >= 0, r + ' 이 하늘색 규칙에 없다');
-    assert.ok(green.ranges.indexOf(r) < 0, r + ' 이 초록에도 걸렸다');
-    assert.ok(yellow.ranges.indexOf(r) < 0, r + ' 이 노랑에도 걸렸다');
-  });
+  assert.strictEqual(passage.background, '#ffe599', '본문 칸은 설교 노랑');
 
-  // 설교자 줄은 각 주 블록의 두 번째 줄: 4, 9, 14, 19, 24
-  ['B4:G4', 'B9:G9', 'B14:G14', 'B19:G19', 'B24:G24'].forEach(r => {
+  // 설교자 줄은 각 주 블록의 두 번째 줄: 4, 7, 10, 13, 16
+  ['B4:G4', 'B7:G7', 'B10:G10', 'B13:G13', 'B16:G16'].forEach(r => {
     assert.ok(yellow.ranges.indexOf(r) >= 0, r + ' 이 노랑 규칙에 없다');
     assert.ok(green.ranges.indexOf(r) < 0, r + ' 이 초록에도 걸렸다');
     assert.ok(blue.ranges.indexOf(r) < 0, r + ' 이 하늘색에도 걸렸다');
   });
-  // 현관안내는 I열 네 칸
-  ['I4:I7', 'I9:I12', 'I14:I17', 'I19:I22', 'I24:I27'].forEach(r => {
+  // 기도 백업은 I열 두 칸
+  ['I4:I5', 'I7:I8', 'I10:I11', 'I13:I14', 'I16:I17'].forEach(r => {
+    assert.ok(blue.ranges.indexOf(r) >= 0, r + ' 이 하늘색 규칙에 없다');
+    assert.ok(green.ranges.indexOf(r) < 0 && yellow.ranges.indexOf(r) < 0, r + ' 이 다른 색에도 걸렸다');
+  });
+  // 현관안내는 J열 두 칸
+  ['J4:J5', 'J7:J8', 'J10:J11', 'J13:J14', 'J16:J17'].forEach(r => {
     assert.ok(green.ranges.indexOf(r) >= 0, r + ' 이 초록 규칙에 없다');
+    assert.ok(blue.ranges.indexOf(r) < 0 && yellow.ranges.indexOf(r) < 0, r + ' 이 다른 색에도 걸렸다');
   });
-  // 본문 줄은 이름 칸 규칙에는 걸리지 않고, 본문 칸 규칙 둘에만 걸린다
-  ['B5:G5', 'B10:G10'].forEach(r => {
+  // 본문 줄은 이름 칸 규칙에는 걸리지 않고, 본문 칸 규칙에만 걸린다
+  ['B5:G5', 'B8:G8', 'B17:G17'].forEach(r => {
     [yellow, green, blue].forEach(rule => assert.ok(rule.ranges.indexOf(r) < 0, r + ' 이 이름 색 규칙에 걸렸다'));
-    [rules[3], rules[4]].forEach(rule => assert.ok(rule.ranges.indexOf(r) >= 0, r + ' 이 본문 칸 규칙에 없다'));
+    assert.ok(passage.ranges.indexOf(r) >= 0, r + ' 이 본문 칸 규칙에 없다');
   });
-  assert.deepStrictEqual([rules[3].background, rules[4].background], ['#ffe599', '#cfe2f3'], '본문 칸: 설교 노랑이 먼저');
 });
 
 test('조건식이 자리에 휘둘리지 않도록 지금 칸을 가리킨다', () => {
@@ -1144,10 +1158,9 @@ test('조건식이 자리에 휘둘리지 않도록 지금 칸을 가리킨다',
   // 이름 칸 세 규칙의 조건은 같고 색만 다르다
   assert.strictEqual(rules[0].formula, rules[1].formula);
   assert.strictEqual(rules[0].formula, rules[2].formula);
-  // 본문 칸은 바로 위(설교자), 바로 아래 두 칸(기도 백업)을 가리킨다
+  // 본문 칸은 바로 위(설교자) 칸만 가리킨다
   assert.ok(rules[3].formula.indexOf('INDIRECT(ADDRESS(ROW()-1,COLUMN()))') > 0, rules[3].formula);
-  assert.ok(rules[4].formula.indexOf('INDIRECT(ADDRESS(ROW()+1,COLUMN()))') > 0, rules[4].formula);
-  assert.ok(rules[4].formula.indexOf('INDIRECT(ADDRESS(ROW()+2,COLUMN()))') > 0, rules[4].formula);
+  assert.ok(rules[3].formula.indexOf('ROW()+') < 0, rules[3].formula);
 });
 
 /**
@@ -1199,7 +1212,7 @@ function checkPerson(sh, name) {
   throw new Error(name + ' 체크박스를 못 찾았다');
 }
 
-test('이름을 체크하면 그날 본문 칸도 같은 색으로 칠해진다 (설교 노랑, 기도 백업 하늘색)', () => {
+test('이름을 체크하면 그날 본문 칸도 노랑으로 칠해지고, 기도 백업은 I열만 하늘색', () => {
   const { ctx, ss } = prepared(fullRotations());
   ctx.ceGenerateMonth(2027, 1);
   const sh = ss.getSheetByName('2027-01');
@@ -1219,26 +1232,26 @@ test('이름을 체크하면 그날 본문 칸도 같은 색으로 칠해진다 
   blocks.forEach(w => {
     for (let c = 2; c <= 7; c++) {
       const mine = cells.days[isoAt(w, c)].preacher === preacher;
-      const subMine = cells.days[isoAt(w, c)].subs.indexOf(preacher) >= 0;
-      const want = mine ? '#ffe599' : (subMine ? '#cfe2f3' : undefined);
-      assert.strictEqual(paint.get((blk(w) + PAS) + ',' + c), want, isoAt(w, c) + ' 본문 칸');
+      assert.strictEqual(paint.get((blk(w) + PAS) + ',' + c), mine ? '#ffe599' : undefined, isoAt(w, c) + ' 본문 칸');
       if (mine) { sermonDays++; assert.strictEqual(paint.get((blk(w) + 1) + ',' + c), '#ffe599', isoAt(w, c) + ' 설교자 칸'); }
     }
   });
   assert.ok(sermonDays >= 2, '전제: 1월에 두 번 이상 설교');
   assert.strictEqual(paint.get((blk(1) + PAS) + ',2'), '#ffe599', '1/4 본문(창 1장) 칸');
 
-  // 기도 백업 한 사람: 그 주 수·토 본문 칸이 하늘색
-  const backup = cells.days['2027-01-06'].subs[0];
-  assert.ok(backup && cells.days['2027-01-06'].preacher !== backup, '전제: 1/6 기도 백업');
+  // 기도 백업 한 사람: I열 그 사람 칸만 하늘색, 날짜 칸(본문 포함)은 칠하지 않는다
+  const backup = backupsAt(sh, blk(1))[0];
+  assert.ok(backup, '전제: 1/6 주 기도 백업');
+  const preachesToo = Object.keys(cells.days).some(iso => cells.days[iso].preacher === backup);
+  assert.ok(!preachesToo, '전제: 기도 백업만 서는 사람');
   checkPerson(sh, backup);
   paint = paintedCells(sh);
-  assert.strictEqual(paint.get((blk(1) + PAS) + ',4'), '#cfe2f3', '1/6(수) 본문 칸');
-  assert.strictEqual(paint.get((blk(1) + PAS) + ',7'), '#cfe2f3', '1/9(토) 본문 칸');
-  assert.strictEqual(paint.get((blk(1) + SUB) + ',4'), '#cfe2f3', '1/6 기도 백업 칸');
-  assert.strictEqual(paint.get((blk(1) + PAS) + ',3'), cells.days['2027-01-05'].preacher === backup ? '#ffe599' : undefined, '1/5 본문 칸');
-  // 현관안내만 선 주는 본문 칸을 칠하지 않는다 (현관안내는 날짜 칸이 아니라 I열)
-  [...paint.keys()].filter(k => Number(k.split(',')[1]) === 9).forEach(k => assert.strictEqual(paint.get(k), '#d9ead3'));
+  assert.strictEqual(paint.get((blk(1) + 1) + ',' + BCOL), '#cfe2f3', '1/6 주 기도 백업 칸');
+  [...paint.keys()].forEach(k => {
+    const [r, c] = k.split(',').map(Number);
+    if (c >= 2 && c <= 7 && r < blk(blocks.length)) assert.fail(k + ' 날짜 칸이 칠해졌다');
+  });
+  assert.ok([...paint.keys()].some(k => Number(k.split(',')[1]) === BCOL));
 });
 
 test('이름 칸은 설교자와 같은 노랑으로 물든다', () => {
@@ -1248,9 +1261,9 @@ test('이름 칸은 설교자와 같은 노랑으로 물든다', () => {
   const rules = sh.getConditionalFormatRules();
   const yellow = rules.filter(r => r.background === '#ffe599')[0];
   const green = rules.filter(r => r.background === '#d9ead3')[0];
-  // 5주 x 5줄 표(3~27행) 아래 설명줄 29행, 이름 줄 30행. 이름은 둘이라 B~C
-  assert.ok(yellow.ranges.indexOf('B30:C30') >= 0, plain(yellow.ranges).join(','));
-  assert.ok(green.ranges.indexOf('B30:C30') < 0, '이름 칸이 초록에도 걸렸다');
+  // 5주 x 3줄 표(3~17행) 아래 설명줄 19행, 이름 줄 20행. 이름은 둘이라 B~C
+  assert.ok(yellow.ranges.indexOf('B20:C20') >= 0, plain(yellow.ranges).join(','));
+  assert.ok(green.ranges.indexOf('B20:C20') < 0, '이름 칸이 초록에도 걸렸다');
 });
 
 test('다시 만들면 규칙이 겹쳐 쌓이지 않는다', () => {
@@ -1258,7 +1271,7 @@ test('다시 만들면 규칙이 겹쳐 쌓이지 않는다', () => {
   ctx.ceGenerateMonth(2026, 9);
   ctx.ceGenerateMonth(2026, 9);
   const sh = ss.getSheetByName('2026-09');
-  assert.strictEqual(sh.getConditionalFormatRules().length, 5);
+  assert.strictEqual(sh.getConditionalFormatRules().length, 4);
 });
 
 test('아래 설명줄은 이름 목록보다 뒤에 온다', () => {
@@ -1275,71 +1288,6 @@ test('아래 설명줄은 이름 목록보다 뒤에 온다', () => {
   assert.ok(footRow > p.firstCheck, '설명줄이 이름 목록 아래여야 한다');
 });
 
-
-/* ---------- 생명의 삶 묵상달력 링크 ---------- */
-
-/** 배정표에서 묵상달력 링크가 있는 줄을 찾습니다. */
-function findQtRow(sh) {
-  for (let r = 1; r <= 60; r++) {
-    // 이제 =HYPERLINK(...) 수식이라 글자가 안쪽에 들어 있습니다.
-    if (String(sh._get(r, 1)).indexOf('생명의 삶 묵상달력 열기') >= 0) return r;
-  }
-  throw new Error('묵상달력 줄을 찾지 못했습니다');
-}
-
-test('배정표 아래에 묵상달력 링크가 들어간다', () => {
-  const { ctx, ss } = prepared({ '설교': ['김목사', '이목사'] });
-  ctx.ceGenerateMonth(2026, 9);
-  const sh = ss.getSheetByName('2026-09');
-
-  const row = findQtRow(sh);
-  const cell = String(sh._get(row, 1));
-  assert.ok(cell.indexOf('=HYPERLINK') === 0, cell);
-  assert.ok(cell.indexOf('duranno.com/qt/view/calendar.asp') > 0, cell);
-});
-
-test('묵상달력 줄에는 체크박스가 없다', () => {
-  const { ctx, ss } = prepared({ '설교': ['김목사', '이목사'] });
-  ctx.ceGenerateMonth(2026, 9);
-  const sh = ss.getSheetByName('2026-09');
-  const row = findQtRow(sh);
-  for (let c = 1; c <= 7; c++) {
-    assert.ok(!sh.checkboxes.has(`${row},${c}`), `${c}열에 체크박스가 남아 있다`);
-  }
-});
-
-test('체크박스로 창을 띄우던 트리거를 걷어낸다', () => {
-  const { ctx } = prepared({ '설교': ['김목사', '이목사'] });
-  const ScriptApp = ctx.ScriptApp;
-  ScriptApp.newTrigger('ceOnQtCheckbox').forSpreadsheet().onEdit().create();
-  ScriptApp.newTrigger('다른것').forSpreadsheet().onEdit().create();
-  const edits = () => ScriptApp.getUserTriggers().filter(t => t.kind === 'edit');
-  assert.strictEqual(edits().length, 2);
-
-  ctx.ceGenerateMonth(2026, 9);
-
-  const left = edits().map(t => t.getHandlerFunction());
-  assert.deepStrictEqual(plain(left), ['다른것'], '우리 것만 지우고 남의 것은 둔다');
-});
-
-test("예전 '생명의 삶' 탭은 지운다", () => {
-  const { ctx, ss } = prepared({ '설교': ['김목사', '이목사'] });
-  const old = ss.insertSheet('생명의 삶');
-  old._set(1, 1, '생명의 삶 · 묵상 달력');
-
-  ctx.ceGenerateMonth(2026, 9);
-  assert.strictEqual(ss.getSheetByName('생명의 삶'), null);
-});
-
-test('내가 쓰던 다른 내용이 든 같은 이름 탭은 건드리지 않는다', () => {
-  const { ctx, ss } = prepared({ '설교': ['김목사', '이목사'] });
-  const mine = ss.insertSheet('생명의 삶');
-  mine._set(1, 1, '내가 적어 둔 것');
-
-  ctx.ceGenerateMonth(2026, 9);
-  assert.ok(ss.getSheetByName('생명의 삶'), '남의 내용은 지우면 안 된다');
-  assert.strictEqual(String(mine._get(1, 1)), '내가 적어 둔 것');
-});
 
 test('배정표에 아이디나 비밀번호가 들어가지 않는다', () => {
   const { ctx, ss } = prepared({ '설교': ['김목사', '이목사'] });
@@ -1365,14 +1313,16 @@ test('예전 체크박스 자리에 글자가 들어가도 규칙이 남지 않�
   const { ctx, ss } = prepared({ '설교': ['김목사', '이목사'] });
   ctx.ceGenerateMonth(2026, 9);
   const sh = ss.getSheetByName('2026-09');
-  const row = findQtRow(sh);
+  const footRow = () => { for (let r = 1; r <= 80; r++) if (String(sh._get(r, 1)).indexOf('자동 생성') === 0) return r; return 0; };
+  const row = footRow();
+  assert.ok(row > 0, '설명줄을 찾지 못했다');
 
   // 예전 버전이 A열에 체크박스를 두었던 상황을 흉내 냅니다
   sh.getRange(row, 1).insertCheckboxes();
   assert.ok(sh.checkboxes.has(`${row},1`));
 
   ctx.ceGenerateMonth(2026, 9);      // 다시 그리면
-  const after = findQtRow(sh);
+  const after = footRow();
   assert.ok(!sh.checkboxes.has(`${after},1`), '글자가 들어갈 자리에 체크박스 규칙이 남으면 안 된다');
 });
 
@@ -1598,7 +1548,7 @@ test('바꾼 칸에 메모가 붙고 배정 직후에도 알려 준다', () => {
   const pick = rows => [...sh.notes.entries()]
     .filter(([k]) => rows.indexOf(Number(k.split(',')[0])) >= 0)
     .map(([, v]) => String(v));
-  const sermonNotes = pick([4, 9, 14, 19, 24]);
+  const sermonNotes = pick([0, 1, 2, 3, 4].map(w => blk(w) + 1));
   assert.ok(sermonNotes.some(n => n.indexOf('설교가 두 번째라') >= 0), sermonNotes.join(' | '));
   assert.ok(sermonNotes.every(n => n.indexOf('방송실') < 0), sermonNotes.join(' | '));
 
@@ -1618,7 +1568,7 @@ test('못 풀면 진한 빨강과 함께 이유를 알려 준다', () => {
   assert.ok(out.notes.join(' ').indexOf('명단에 사람을 더 넣으면') >= 0, plain(out.notes).join(' '));
   // 두 번째가 되는 칸이 진한 빨강
   let painted = 0;
-  [4, 9, 14, 19, 24].forEach(r => {
+  [0, 1, 2, 3, 4].map(w => blk(w) + 1).forEach(r => {
     for (let c = 2; c <= 6; c++) if (sh.getRange(r, c).getBackground() === '#ea9999') painted++;
   });
   assert.ok(painted > 0, '못 푼 칸을 진한 빨강으로 표시해야 한다');
@@ -1667,7 +1617,8 @@ function snapshot(ss, name) {
   let base = 3;
   while (String(sh._get(base, 1)) === 'Date') {
     rows.push([2, 3, 4, 5, 6, 7].map(c =>
-      [1, 2, 3].map(k => String(sh._get(base + k, c) || '')).join('/')).join(' '));
+      [1, 2].map(k => String(sh._get(base + k, c) || '')).join('/')).join(' ') + ' | ' +
+      [BCOL, UCOL].map(c => [0, 1, 2].map(k => String(sh._get(base + k, c) || '')).join('/')).join(' '));
     base += BLK;
   }
   return rows.join('\n');
@@ -1789,7 +1740,7 @@ test('앞뒤 달 칸은 그 달 시트에서 그대로 읽어 온다', () => {
     while (String(nov._get(base, 1)) === 'Date') {
       for (let c = 2; c <= 7; c++) {
         if (String(nov._get(base, c)) === '30' && base > 3) {
-          return [1, 2, 3].map(k => String(nov._get(base + k, c) || ''));
+          return [1, 2].map(k => String(nov._get(base + k, c) || ''));
         }
       }
       base += BLK;
@@ -1803,7 +1754,7 @@ test('앞뒤 달 칸은 그 달 시트에서 그대로 읽어 온다', () => {
   const dec = ss.getSheetByName('2026-12');
   let decAt30 = null;
   for (let c = 2; c <= 7; c++) {
-    if (String(dec._get(3, c)) === '30') decAt30 = [1, 2, 3].map(k => String(dec._get(3 + k, c) || ''));
+    if (String(dec._get(3, c)) === '30') decAt30 = [1, 2].map(k => String(dec._get(3 + k, c) || ''));
   }
   assert.ok(decAt30, '12월 시트 첫 블록에서 11/30 을 못 찾았다');
   assert.deepStrictEqual(decAt30, novAt30, '같은 날짜인데 두 시트가 다르다');
@@ -1885,7 +1836,7 @@ test("'빈칸' 은 명단에 없는 이름이라고 알리지 않는다", () => 
 
 test('앞뒤 달 시트가 겹치는 날짜에서 같은 이름을 쓴다', () => {
   const { ctx, ss } = preparedReal();
-  const seen = {};
+  const seen = {}, seenWeek = {};
   let y = 2026, m = 9;
   for (let i = 0; i < 14; i++) {
     const out = ctx.ceGenerateMonth(y, m);
@@ -1897,13 +1848,21 @@ test('앞뒤 달 시트가 겹치는 날짜에서 같은 이름을 쓴다', () =
     while (String(sh._get(base, 1)) === 'Date') {
       for (let c = 2; c <= 7; c++) {
         const iso = new Date(start.getTime() + (w * 7 + (c - 2)) * 86400000).toISOString().slice(0, 10);
-        const cur = [1, 2, 3].map(k => String(sh._get(base + k, c) || '')).join('|');
+        const cur = [1, 2].map(k => String(sh._get(base + k, c) || '')).join('|');
         if (seen[iso] && seen[iso].v !== cur) {
           assert.fail(iso + ' 가 ' + seen[iso].m + ' 시트와 ' + out.sheetName + ' 시트에서 다르다\n' +
             '  ' + seen[iso].m + ': ' + seen[iso].v + '\n  ' + out.sheetName + ': ' + cur);
         }
         seen[iso] = { m: out.sheetName, v: cur };
       }
+      // 그 주 I열(기도 백업)·J열(현관안내)도 두 시트에서 같다
+      const wk = new Date(start.getTime() + w * 7 * 86400000).toISOString().slice(0, 10);
+      const side = [BCOL, UCOL].map(col => [0, 1, 2].map(k => String(sh._get(base + k, col) || '')).join('|')).join(' / ');
+      if (seenWeek[wk] && seenWeek[wk].v !== side) {
+        assert.fail(wk + ' 주 기도 백업·현관안내가 ' + seenWeek[wk].m + ' 시트와 ' + out.sheetName + ' 시트에서 다르다\n' +
+          '  ' + seenWeek[wk].m + ': ' + seenWeek[wk].v + '\n  ' + out.sheetName + ': ' + side);
+      }
+      seenWeek[wk] = { m: out.sheetName, v: side };
       base += BLK; w++;
     }
     m++; if (m > 12) { m = 1; y++; }
@@ -1933,16 +1892,20 @@ test('11월 마지막 설교가 박소영이면, 바뀐 명단으로 12/1 은 �
   assert.ok(plain(out.notes).join('\n').indexOf('방송') < 0, plain(out.notes).join('\n'));
 
   // 12/2·12/5 현관안내는 12월 몫이라 비지 않는다 (11/30 월요일 주라도)
-  assert.strictEqual(String(dec._get(3, 9)), '(2,5)');
-  assert.ok(String(dec._get(4, 9)).length > 0, '첫 주 현관안내가 비었다');
-  assert.ok(String(dec._get(5, 9)).length > 0, '첫 주 현관안내 둘째가 비었다');
+  assert.strictEqual(String(dec._get(3, UCOL)), '(2,5)');
+  assert.ok(String(dec._get(4, UCOL)).length > 0, '첫 주 현관안내가 비었다');
+  assert.ok(String(dec._get(5, UCOL)).length > 0, '첫 주 현관안내 둘째가 비었다');
+  assert.strictEqual(String(dec._get(3, BCOL)), '(2,5)');
+  assert.ok(backupsAt(dec, 3).every(Boolean), '첫 주 기도 백업이 비었다');
 });
 
 test('예전 모양 지난달 시트(방송실 줄이 있는 표)도 이름으로 읽어 잇는다', () => {
-  // 같은 11월을 지금 모양(다섯 줄)과 예전 모양들로 두고 12월 결과가 같은지 봅니다.
-  //   'four'  - Date / 설교자 / 기도 백업 / (둘째 칸)          — 본문 줄이 생기기 전 모양
-  //   'comma' - Date / 설교자 / 방송실 / 수요/토요(한 칸에 '이름, 이름')
-  //   'five'  - Date / 설교자 / 방송실 / 수요/토요 서브 / (둘째 칸)
+  // 같은 11월을 지금 모양(세 줄 + I·J열)과 예전 모양들로 두고 12월 결과가 같은지 봅니다.
+  // 예전 모양은 모두 기도 백업을 날짜 칸 아래 줄에, 현관안내를 I열에 두었습니다.
+  //   'five'   - Date / 설교자 / 본문 / 기도 백업 / (둘째 칸)    — I열로 옮기기 바로 전 모양
+  //   'four'   - Date / 설교자 / 기도 백업 / (둘째 칸)           — 본문 줄이 생기기 전 모양
+  //   'comma'  - Date / 설교자 / 방송실 / 수요/토요(한 칸에 '이름, 이름')
+  //   'cast5'  - Date / 설교자 / 방송실 / 수요/토요 서브 / (둘째 칸)
   function decWith(layout) {
     const { ctx, ss } = preparedReal();
     ctx.ceGenerateMonth(2026, 11);
@@ -1951,30 +1914,42 @@ test('예전 모양 지난달 시트(방송실 줄이 있는 표)도 이름으�
       const rows = [];
       let base = 3;
       while (String(nov._get(base, 1)) === 'Date') {
-        const r = k => [1, 2, 3, 4, 5, 6, 7, 8, 9].map(c => nov._get(base + k, c));
+        // 1~8열은 그대로, 9열(I)에는 지금 J열 현관안내를 옮겨 둡니다
+        const r = k => [1, 2, 3, 4, 5, 6, 7, 8, 9].map(c => c === 9 ? (k <= 2 ? nov._get(base + k, UCOL) : '') : nov._get(base + k, c));
+        const days = String(nov._get(base, BCOL)).match(/\d+/g) || [];
+        const pair = backupsAt(nov, base);
+        // 날짜 칸 아래 기도 백업 줄 (k 번째 사람)
+        const sub = (k, label) => [1, 2, 3, 4, 5, 6, 7, 8, 9].map(c =>
+          c === 1 ? label : (c <= 7 && days.indexOf(String(Number(nov._get(base, c)))) >= 0 ? pair[k] : ''));
         const cast = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(c => c === 1 ? '방송실' : c === 9 ? '' : '방송' + c);
-        if (layout === 'four') {
-          const sub1 = r(SUB).slice(); sub1[0] = '기도 백업';
-          const sub2 = r(SUB + 1).slice(); sub2[0] = '';
-          rows.push(r(0), r(1), sub1, sub2);
+        if (layout === 'five') {
+          rows.push(r(0), r(1), r(2), sub(0, '기도 백업'), sub(1, ''));
+        } else if (layout === 'four') {
+          rows.push(r(0), r(1), sub(0, '기도 백업'), sub(1, ''));
         } else if (layout === 'comma') {
-          const sub = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((c, i) => {
-            const a = String(r(SUB)[i] || ''), b = String(r(SUB + 1)[i] || '');
-            return c === 1 ? '수요/토요' : c === 9 ? a : [a, b].filter(Boolean).join(', ');
-          });
-          const usher = r(1).slice(); usher[0] = '설교자';
-          rows.push(r(0), usher, cast, sub);
+          const one = sub(0, '수요/토요'), two = sub(1, '');
+          const both = one.map((v, i) => i === 0 || i === 8 ? v : [v, two[i]].filter(Boolean).join(', '));
+          const cast4 = cast.slice(); cast4[8] = r(2)[8];
+          rows.push(r(0), r(1), cast4, both);
         } else {
-          const sub1 = r(SUB).slice(); sub1[0] = '수요/토요 서브';
-          const sub2 = r(SUB + 1).slice(); sub2[0] = '';
-          const cast5 = cast.slice(); cast5[8] = String(r(SUB + 1)[8] || '');
-          rows.push(r(0), r(1), cast5, sub1, sub2);
+          const cast5 = cast.slice(); cast5[8] = r(2)[8];
+          rows.push(r(0), r(1), cast5, sub(0, '수요/토요 서브'), sub(1, ''));
         }
         base += BLK;
       }
+      const lastUshers = plain(ushersAt(nov, base - BLK)).filter(Boolean);
+      const lastBackups = plain(backupsAt(nov, base - BLK)).filter(Boolean);
       ss.deleteSheet(nov);
       const old = ss.insertSheet('2026-11');
+      old._set(2, 9, '현관안내(수,토)');
       rows.forEach((row, i) => row.forEach((v, j) => old._set(3 + i, 1 + j, v)));
+      // 예전 표를 이름 그대로 읽는다
+      const cells = plain(ctx.ceReadMonthCellsNow('2026-11'));
+      assert.deepStrictEqual(cells.ushers['2026-11-30'], lastUshers, layout + ' 현관안내');
+      assert.deepStrictEqual(cells.backups['2026-11-30'], lastBackups, layout + ' 기도 백업');
+      assert.strictEqual(cells.backupLabels['2026-11-30'], '(2,5)', layout + ' 기도 백업 날');
+      assert.deepStrictEqual(cells.days['2026-12-05'].subs, lastBackups, layout + ' 12/5 기도 백업');
+      assert.deepStrictEqual(cells.days['2026-12-03'].subs, [], layout + ' 12/3 은 기도 백업 날이 아니다');
     }
     setList(ss, '설교', ['김혜성', '이광현', '백주은', '이민희', '최세영', '김혜성', '박소영', '이광현', '백주은', '이민희', '최세영']);
     setList(ss, '기도 백업', ['이민희', '백주은', '김혜성', '이광현']);
@@ -1982,9 +1957,10 @@ test('예전 모양 지난달 시트(방송실 줄이 있는 표)도 이름으�
     return snapshot(ss, '2026-12');
   }
   const now = decWith('');
+  assert.strictEqual(decWith('five'), now, '기도 백업 줄이 날짜 칸 아래 있던 다섯 줄짜리 표');
   assert.strictEqual(decWith('four'), now, '본문 줄이 없던 네 줄짜리 표');
   assert.strictEqual(decWith('comma'), now, '네 줄짜리 예전 표');
-  assert.strictEqual(decWith('five'), now, '다섯 줄짜리 예전 표');
+  assert.strictEqual(decWith('cast5'), now, '방송실이 있던 다섯 줄짜리 예전 표');
   assert.ok(now.indexOf('방송') < 0, '방송실 줄 이름이 섞여 들어왔다');
 });
 
@@ -2001,14 +1977,14 @@ test("'휴일(현관안내)' 가 달력을 오가도 역할을 잃지 않는다"
   assert.strictEqual(String(cal._get(back.row, back.col)), '휴일(현관안내)',
     '역할이 날아가 그냥 휴일이 되면 안 된다');
 
-  // 그 주 I열만 비고 설교는 그대로다
+  // 그 주 J열만 비고 설교는 그대로다
   ctx.ceGenerateMonth(2026, 11);
   const sh = ss.getSheetByName('2026-11');
   let base = 3, ushers = null, sermon = '';
   while (String(sh._get(base, 1)) === 'Date') {
     for (let col = 2; col <= 7; col++) {
       if (String(sh._get(base, col)) === '18') {
-        ushers = [1, 2, 3].map(k => String(sh._get(base + k, 9) || ''));
+        ushers = ushersAt(sh, base);
         sermon = String(sh._get(base + 1, col) || '');
       }
     }
@@ -2260,8 +2236,9 @@ test('리셋한 달은 모든 명단이 맨 위 사람부터 시작한다', () =
   // 11월 첫 기도 백업 주는 11/4(수) 블록 (첫 블록은 10/28 이 든 10월 몫)
   const base = blk(1);
   assert.strictEqual(String(sh._get(base, 4)), '4');
-  assert.deepStrictEqual(plain([sh._get(base + SUB, 4), sh._get(base + SUB + 1, 4)].map(String)), ['백1', '백2']);
-  assert.strictEqual(String(sh._get(base + 1, 9)), '안1', '현관안내도 맨 위부터');
+  assert.deepStrictEqual(plain(backupsAt(sh, base)), ['백1', '백2']);
+  assert.strictEqual(String(sh._get(base, BCOL)), '(4,7)');
+  assert.strictEqual(String(sh._get(base + 1, UCOL)), '안1', '현관안내도 맨 위부터');
   assert.ok(plain(out.notes).join('\n').indexOf('맨 위 사람부터 다시 시작했습니다') >= 0, plain(out.notes).join('\n'));
 });
 
@@ -2272,16 +2249,17 @@ test('리셋한 달 표에는 지난달 순서자가 보이지 않는다 (날짜
   ctx.ceSetRestartMonth(2026, 11);
   ctx.ceGenerateMonth(2026, 11);
   const sh = ss.getSheetByName('2026-11');
-  // 11/1 이 일요일이라 첫 블록(3~7줄)은 10/26 ~ 10/31 지난달 칸뿐입니다.
+  // 11/1 이 일요일이라 첫 블록(3~5줄)은 10/26 ~ 10/31 지난달 칸뿐입니다.
   assert.deepStrictEqual(plain([2, 3, 4, 5, 6, 7].map(c => String(sh._get(3, c)))), ['26', '27', '28', '29', '30', '31'], '날짜는 남는다');
   for (let c = 2; c <= 7; c++) {
-    for (let r = 4; r <= 7; r++) {
-      if (r === 3 + PAS) continue;   // 본문 줄은 이름 줄이 아니다
-      assert.strictEqual(String(sh._get(r, c)), '', r + '줄 ' + c + '열 지난달 이름이 보인다');
-    }
+    assert.strictEqual(String(sh._get(4, c)), '', '4줄 ' + c + '열 지난달 이름이 보인다');
   }
-  assert.strictEqual(String(sh._get(3, 9)), '(28,31)', '현관안내 머리글 날짜는 남는다');
-  for (let r = 4; r <= 7; r++) assert.strictEqual(String(sh._get(r, 9)), '', '지난달 몫 현관안내가 보인다');
+  assert.strictEqual(String(sh._get(3, BCOL)), '(28,31)', '기도 백업 머리글 날짜는 남는다');
+  assert.strictEqual(String(sh._get(3, UCOL)), '(28,31)', '현관안내 머리글 날짜는 남는다');
+  for (let r = 4; r <= 5; r++) {
+    assert.strictEqual(String(sh._get(r, BCOL)), '', '지난달 몫 기도 백업이 보인다');
+    assert.strictEqual(String(sh._get(r, UCOL)), '', '지난달 몫 현관안내가 보인다');
+  }
   // 11월 칸은 그대로 채워진다
   assert.strictEqual(String(sh._get(blk(1) + 1, 2)), '설1');
   // 10월 표는 그대로 이름이 있다
@@ -2298,12 +2276,15 @@ test('리셋한 달 첫 주가 두 달에 걸치면 지난달 날만 비운다',
   // 첫 블록: 9/28(월) 9/29 9/30 | 10/1(목) 10/2 10/3
   assert.deepStrictEqual(plain([2, 3, 4, 5, 6, 7].map(c => String(sh._get(3, c)))), ['28', '29', '30', '1', '2', '3']);
   for (let c = 2; c <= 4; c++) {
-    for (let r = 4; r <= 6; r++) assert.strictEqual(String(sh._get(r, c)), '', '9월 칸 ' + r + '줄 ' + c + '열');
+    assert.strictEqual(String(sh._get(4, c)), '', '9월 칸 4줄 ' + c + '열');
   }
   assert.strictEqual(String(sh._get(4, 5)), '설1', '10/1 은 맨 위 사람');
   assert.ok(String(sh._get(4, 6)) && String(sh._get(4, 7)), '10월 칸은 채워진다');
-  // 그 주 현관안내는 10/3(토) 몫만 이 달이 맨 위부터 세운다 (9/30 몫은 9월 표에)
-  assert.deepStrictEqual(plain([4, 5, 6].map(r => String(sh._get(r, 9)))), ['안1', '안2', '']);
+  // 그 주 기도 백업·현관안내는 10/3(토) 몫만 이 달이 맨 위부터 세운다 (9/30 몫은 9월 표에)
+  assert.strictEqual(String(sh._get(3, BCOL)), '(3)');
+  assert.deepStrictEqual(plain(backupsAt(sh, 3)), ['백1', '백2']);
+  assert.strictEqual(String(sh._get(3, UCOL)), '(3)');
+  assert.deepStrictEqual(plain(ushersAt(sh, 3)), ['안1', '안2']);
   // 리셋하지 않은 다음 달은 지난달(10월) 칸 이름을 그대로 보여 준다
   ctx.ceGenerateMonth(2026, 11);
   ctx.ceGenerateMonth(2026, 12);
@@ -2462,15 +2443,16 @@ test('리셋한 달이 목요일에 시작하면 첫 토요일 기도 백업·�
   const sh = ss.getSheetByName('2026-10');
   // 첫 블록 9/28 ~ 10/3. 9/30(수)은 9월 날이라 비우고, 10/3(토)부터는 10월이 맨 위부터 세운다
   assert.strictEqual(String(sh._get(3, 7)), '3');
-  assert.strictEqual(String(sh._get(3 + SUB, 4)), '', '9/30 기도 백업은 지난달 순서자라 안 보인다');
-  assert.deepStrictEqual(plain([sh._get(3 + SUB, 7), sh._get(3 + SUB + 1, 7)].map(String)), ['백1', '백2'], '10/3 기도 백업');
+  assert.strictEqual(String(sh._get(3, BCOL)), '(3)', '기도 백업 머리글은 이 달 날짜만 (9/30 은 지난달 순서자라 안 보인다)');
+  assert.deepStrictEqual(plain(subsOn(sh, '2026-10', '2026-09-30')), ['', '']);
+  assert.deepStrictEqual(plain(backupsAt(sh, 3)), ['백1', '백2'], '10/3 기도 백업');
   assert.strictEqual(String(sh._get(4, 7)), '토설1', '10/3 설교자는 맨 위부터');
-  assert.strictEqual(String(sh._get(3, 9)), '(3)', '현관안내 머리글은 이 달 날짜만');
-  assert.deepStrictEqual(plain([sh._get(4, 9), sh._get(5, 9)].map(String)), ['안1', '안2'], '10/3 현관안내');
+  assert.strictEqual(String(sh._get(3, UCOL)), '(3)', '현관안내 머리글은 이 달 날짜만');
+  assert.deepStrictEqual(plain(ushersAt(sh, 3)), ['안1', '안2'], '10/3 현관안내');
   // 다음 주는 그 뒤를 잇는다
   const b1 = blk(1);
-  assert.deepStrictEqual(plain([sh._get(b1 + SUB, 4), sh._get(b1 + SUB + 1, 4)].map(String)), ['백3', '백1']);
-  assert.deepStrictEqual(plain([sh._get(b1 + 1, 9), sh._get(b1 + 2, 9)].map(String)), ['안3', '안4']);
+  assert.deepStrictEqual(plain(backupsAt(sh, b1)), ['백3', '백1']);
+  assert.deepStrictEqual(plain(ushersAt(sh, b1)), ['안3', '안4']);
 });
 
 test('배정 후 안내에는 이 달 날짜만 나온다 (흐린 앞뒤 달 날짜는 빼고)', () => {
@@ -2495,20 +2477,22 @@ test('두 달에 걸친 주의 기도 백업은 그 주 수요일 달의 표를 
   ctx.ceGenerateMonth(2026, 10);
   const sep = ss.getSheetByName('2026-09');
   const oct = ss.getSheetByName('2026-10');
-  const pair = (sh, base, col) => [sh._get(base + SUB, col), sh._get(base + SUB + 1, col)].map(String).join('/');
+  // 그 주 I열: 머리글 날짜 + 두 사람
+  const pair = (sh, base) => String(sh._get(base, BCOL)) + ' ' + backupsAt(sh, base).join('/');
   const sb = lastBlock(sep);
   assert.strictEqual(String(oct._get(3, 7)), '3');
   // 10월 표: 같은 주 수요일(9/30)과 토요일(10/3)이 같은 두 사람
-  assert.strictEqual(pair(oct, 3, 7), pair(oct, 3, 4), '한 표 안에서 수·토가 다르다');
+  assert.strictEqual(String(oct._get(3, BCOL)), '(30,3)');
+  assert.ok(backupsAt(oct, 3).every(Boolean), pair(oct, 3));
   // 9월 표와도 같다
-  assert.strictEqual(pair(oct, 3, 7), pair(sep, sb, 7), '두 표의 10/3 이 다르다');
-  assert.strictEqual(pair(oct, 3, 4), pair(sep, sb, 4));
-  // 9월 표를 다시 만들어도 (10월 표가 있어도) 그 주는 9월 표 안에서 수·토가 같다.
+  assert.strictEqual(pair(oct, 3), pair(sep, sb), '두 표의 9/30 주가 다르다');
+  // 9월 표를 다시 만들어도 (10월 표가 있어도) 그 주는 두 사람이 수·토를 같이 맡는다.
   // (지난달을 지금 명단으로 다시 만드는 것이라 이름 자체는 바뀔 수 있습니다 — 안내창이 알려 줍니다.)
   ctx.ceGenerateMonth(2026, 9);
-  assert.strictEqual(pair(sep, sb, 7), pair(sep, sb, 4), '9월 표 안에서 수·토가 다르다');
+  assert.strictEqual(String(sep._get(sb, BCOL)), '(30,3)');
+  assert.ok(backupsAt(sep, sb).every(Boolean), pair(sep, sb));
   // 10월 몫인 다음 주는 바뀐 명단으로
-  assert.ok(pair(oct, blk(1), 4).indexOf('새1') >= 0 || pair(oct, blk(2), 4).indexOf('새1') >= 0, '바뀐 명단이 10월 몫 주에 안 쓰였다');
+  assert.ok(pair(oct, blk(1)).indexOf('새1') >= 0 || pair(oct, blk(2)).indexOf('새1') >= 0, '바뀐 명단이 10월 몫 주에 안 쓰였다');
 });
 
 test('달 끝에 같은 요일 때문에 순서를 바꾼 뒤 명단을 바꿔도 한 사람이 또 서지 않는다', () => {
@@ -2584,12 +2568,16 @@ function preacherCell(ym, iso) {
 /** 그 날짜 칸의 기도 백업 두 사람 */
 function subsOn(sh, ym, iso) {
   const p = preacherCell(ym, iso);
-  return [String(sh._get(p.row - 1 + SUB, p.col)), String(sh._get(p.row + SUB, p.col))];
+  const base = p.row - 1;
+  const day = String(Number(iso.slice(8, 10)));
+  const days = (String(sh._get(base, BCOL)).match(/\d+/g) || []);
+  if (days.indexOf(day) < 0) return ['', ''];
+  return backupsAt(sh, base);
 }
 
 /** 그 주(블록 Date 줄 base)의 현관안내 */
 function ushersAt(sh, base) {
-  return [String(sh._get(base + 1, 9)), String(sh._get(base + 2, 9))];
+  return [String(sh._get(base + 1, UCOL)), String(sh._get(base + 2, UCOL))];
 }
 
 test('이미 있는 표를 새로 만들면, 이름이 바뀌는 칸을 먼저 보여 주고 묻는다', () => {
@@ -2996,9 +2984,9 @@ test('리셋한 달 다음 달은 나뉜 주까지 이어서 돈다', () => {
   assert.strictEqual(plain(nov.warnings).length, 0);
   const sh = ss.getSheetByName('2026-11');
   // 10월: 10/3 백1·2, 10/7 백3·1, 10/14 백2·3, 10/21 백1·2, 10/28 백3·1 → 11/4 는 백2·3
-  assert.deepStrictEqual(plain([sh._get(blk(1) + SUB, 4), sh._get(blk(1) + SUB + 1, 4)].map(String)), ['백2', '백3']);
+  assert.deepStrictEqual(plain(backupsAt(sh, blk(1))), ['백2', '백3']);
   // 현관안내: 10/3 안1·2 ... 10/28 안2·3 → 11/4 주는 안4·5
-  assert.deepStrictEqual(plain([sh._get(blk(1) + 1, 9), sh._get(blk(1) + 2, 9)].map(String)), ['안4', '안5']);
+  assert.deepStrictEqual(plain(ushersAt(sh, blk(1))), ['안4', '안5']);
 });
 
 test('리셋 전에 만든 지난달 표와 나뉜 날 이름이 다르면 알려 주고, 지난달을 다시 만들면 맞춰진다', () => {
@@ -3016,8 +3004,10 @@ test('리셋 전에 만든 지난달 표와 나뉜 날 이름이 다르면 알�
   let last = 3;
   while (String(sep._get(last + BLK, 1)) === 'Date') last += BLK;
   assert.strictEqual(String(sep._get(last, 7)), '3');
-  assert.deepStrictEqual(plain([sep._get(last + SUB, 7), sep._get(last + SUB + 1, 7)].map(String)), ['백1', '백2'], '9월 표의 10/3 도 10월과 같다');
-  assert.strictEqual(String(sep._get(last, 9)), '(30)', '9월 표 현관안내는 9/30 몫만');
+  // 9월 표 I·J열은 9/30 몫만 남는다 (10/3 은 10월 표가 맨 위부터 세운 사람)
+  assert.strictEqual(String(sep._get(last, BCOL)), '(30)', '9월 표 기도 백업은 9/30 몫만');
+  assert.ok(backupsAt(sep, last).every(Boolean), '9/30 기도 백업은 그대로');
+  assert.strictEqual(String(sep._get(last, UCOL)), '(30)', '9월 표 현관안내는 9/30 몫만');
 
   const again = ctx.ceGenerateMonth(2026, 10);
   const note2 = plain(again.notes).filter(n => n.indexOf('10/3(토)') === 0)[0];
@@ -3034,9 +3024,9 @@ test('나뉜 날에 빠지는 사람이 있으면 그 사람을 건너뛰어 채
   ]);
   ctx.ceGenerateMonth(2026, 10);
   const sh = ss.getSheetByName('2026-10');
-  const pair = [sh._get(3 + SUB, 7), sh._get(3 + SUB + 1, 7)].map(String);
+  const pair = backupsAt(sh, 3);
   assert.ok(pair.indexOf('백1') < 0 && pair[0] && pair[1], pair.join(','));
-  const ush = [sh._get(4, 9), sh._get(5, 9)].map(String);
+  const ush = ushersAt(sh, 3);
   assert.ok(ush.indexOf('안1') < 0 && ush[0] && ush[1], ush.join(','));
 });
 
@@ -3049,8 +3039,9 @@ test('리셋한 달이 수요일·월요일에 시작하면 그 주는 나누지
   assert.ok(!plain(feb.notes).some(n => n.indexOf('맨 위부터 새로 세웠습니다') >= 0));
   const sh = ss.getSheetByName('2027-02');
   assert.strictEqual(String(sh._get(3, 2)), '1');
-  assert.deepStrictEqual(plain([sh._get(3 + SUB, 4), sh._get(3 + SUB + 1, 4)].map(String)), ['백1', '백2']);
-  assert.strictEqual(String(sh._get(3, 9)), '(3,6)');
+  assert.deepStrictEqual(plain(backupsAt(sh, 3)), ['백1', '백2']);
+  assert.strictEqual(String(sh._get(3, BCOL)), '(3,6)');
+  assert.strictEqual(String(sh._get(3, UCOL)), '(3,6)');
 });
 
 test('리셋한 달 나뉜 날 기도 백업·현관안내를 손으로 고쳤으면 다시 만들어도 지난 날이라 그대로 둔다', () => {
@@ -3059,14 +3050,15 @@ test('리셋한 달 나뉜 날 기도 백업·현관안내를 손으로 고쳤�
   ctx.ceSetRestartMonth(2026, 10);
   ctx.ceGenerateMonth(2026, 10);
   const sh = ss.getSheetByName('2026-10');
-  sh._set(3 + SUB, 7, '백3'); sh._set(3 + SUB + 1, 7, '백2');           // 10/3 기도 백업을 손으로 바꿈
-  sh._set(4, 9, '안5'); sh._set(5, 9, '안6');           // 그날 현관안내도
+  sh._set(4, BCOL, '백3'); sh._set(5, BCOL, '백2');     // 10/3 기도 백업을 손으로 바꿈
+  sh._set(4, UCOL, '안5'); sh._set(5, UCOL, '안6');     // 그날 현관안내도
   ctx.ceGenerateMonth(2026, 10, { keepUntil: '2026-10-05' });
-  assert.deepStrictEqual(plain([sh._get(3 + SUB, 7), sh._get(3 + SUB + 1, 7)].map(String)), ['백3', '백2']);
-  assert.deepStrictEqual(plain([sh._get(4, 9), sh._get(5, 9)].map(String)), ['안5', '안6']);
+  assert.deepStrictEqual(plain(backupsAt(sh, 3)), ['백3', '백2']);
+  assert.strictEqual(String(sh._get(3, BCOL)), '(3)');
+  assert.deepStrictEqual(plain(ushersAt(sh, 3)), ['안5', '안6']);
   // 다음 주는 손으로 바꾼 사람 중 마지막(백2) 다음부터 잇는다
-  assert.deepStrictEqual(plain([sh._get(blk(1) + SUB, 4), sh._get(blk(1) + SUB + 1, 4)].map(String)), ['백3', '백1']);
-  assert.deepStrictEqual(plain([sh._get(blk(1) + 1, 9), sh._get(blk(1) + 2, 9)].map(String)), ['안7', '안1']);
+  assert.deepStrictEqual(plain(backupsAt(sh, blk(1))), ['백3', '백1']);
+  assert.deepStrictEqual(plain(ushersAt(sh, blk(1))), ['안7', '안1']);
 });
 
 /* ---- 현관안내: 건너뛴 사람은 다음 주에 먼저 ---- */
@@ -3283,7 +3275,7 @@ test('현관안내 열 앞에 열을 끼워 넣어도 현관안내 이름을 머
   ctx.ceGenerateMonth(2026, 9);
   const want = plain(ctx.ceReadMonthCellsNow('2026-09'));
   assert.ok(want.ushers['2026-09-07'].length === 2, '전제: 현관안내 두 명');
-  ss.getSheetByName('2026-09').insertColumnBefore(8);   // H열 → 현관안내가 J열로 밀림
+  ss.getSheetByName('2026-09').insertColumnBefore(8);   // H열 → 기도 백업·현관안내가 J·K열로 밀림
   assert.deepStrictEqual(plain(ctx.ceReadMonthCellsNow('2026-09')), want);
 });
 
@@ -3301,29 +3293,39 @@ test('리셋한 달 바로 앞 달을 그 달 끝까지 그대로 두고 다시 
   const sep = ss.getSheetByName('2026-09');
   const last = lastWeekRow(sep);
   assert.strictEqual(String(sep._get(last, 7)), '3');
-  assert.deepStrictEqual([sep._get(last + SUB, 7), sep._get(last + SUB + 1, 7)].map(String), ['백2', '백1'], '9월 표의 10/3 도 맨 위부터');
+  assert.strictEqual(String(sep._get(last, BCOL)), '(30)', '9월 표 기도 백업은 9/30 몫만 (10/3 은 리셋한 10월 몫)');
+  assert.strictEqual(String(sep._get(last, UCOL)), '(30)');
 
   const oct = ctx.ceGenerateMonth(2026, 10);
   const o = ss.getSheetByName('2026-10');
-  assert.deepStrictEqual([o._get(3 + SUB, 7), o._get(3 + SUB + 1, 7)].map(String), ['백2', '백1']);
+  assert.strictEqual(String(o._get(3, BCOL)), '(3)');
+  assert.deepStrictEqual(plain(backupsAt(o, 3)), ['백2', '백1'], '10/3 은 바뀐 명단 맨 위부터');
   const note = plain(oct.notes).filter(n => n.indexOf('10/3(토)') === 0)[0];
   assert.ok(note && note.indexOf('다시 만들어 주세요') < 0, note);
 });
 
-test('리셋한 달 표의 나뉜 토요일 기도 백업을 손으로 고쳤으면, 앞 달 표도 그 이름을 따른다', () => {
+test('리셋한 달 표의 나뉜 토요일 기도 백업을 손으로 고쳐도, 앞 달 표는 9/30 몫만 보여 주고 다시 만들라고 하지 않는다', () => {
   const { ctx, ss } = prepared(fullRotations());
   ctx.ceGenerateMonth(2026, 9);
   ctx.ceSetRestartMonth(2026, 10);
-  ctx.ceGenerateMonth(2026, 10);
-  const o = ss.getSheetByName('2026-10');
-  assert.strictEqual(String(o._get(3, 7)), '3', '전제: 10/3 칸');
-  o._set(3 + SUB, 7, '백3');
-  o._set(3 + SUB + 1, 7, '백2');
-  ctx.ceGenerateMonth(2026, 9);
+  ctx.ceGenerateMonth(2026, 10, { keepUntil: '2026-09-30' });
+  ctx.ceGenerateMonth(2026, 9, { keepUntil: '2026-09-30' });
   const sep = ss.getSheetByName('2026-09');
   const last = lastWeekRow(sep);
-  assert.deepStrictEqual([sep._get(last + SUB, 7), sep._get(last + SUB + 1, 7)].map(String), ['백3', '백2']);
-  assert.strictEqual(String(sep._get(last, 9)), '(30)', '현관안내는 9/30 몫만');
+  const before = plain(backupsAt(sep, last));
+  const o = ss.getSheetByName('2026-10');
+  assert.strictEqual(String(o._get(3, BCOL)), '(3)', '전제: 10월 표 첫 주는 10/3 몫');
+  o._set(4, BCOL, '백3');
+  o._set(5, BCOL, '백2');
+  const out = ctx.ceGenerateMonth(2026, 9, { keepUntil: '2026-09-30' });
+  assert.strictEqual(String(sep._get(last, BCOL)), '(30)', '기도 백업은 9/30 몫만');
+  assert.deepStrictEqual(plain(backupsAt(sep, last)), before, '9/30 두 사람은 9월 표 그대로');
+  assert.strictEqual(String(sep._get(last, UCOL)), '(30)', '현관안내는 9/30 몫만');
+  // 10월 표를 다시 만들어도 손으로 고친 10/3 은 지난 날이라 그대로, 9월 표를 다시 만들라는 말도 없다
+  const again = ctx.ceGenerateMonth(2026, 10, { keepUntil: '2026-10-05' });
+  assert.deepStrictEqual(plain(backupsAt(o, 3)), ['백3', '백2']);
+  assert.ok(!plain(again.notes).some(n => n.indexOf('다시 만들어 주세요') >= 0), plain(again.notes).join('\n'));
+  assert.ok(plain(out.warnings).length === 0, plain(out.warnings).join('\n'));
 });
 
 /* ---------- 마지막 점검(시나리오 시험)에서 찾은 문제들 ---------- */
@@ -3376,7 +3378,7 @@ test("다음 달 달력에 그 주 토요일 '휴일(현관안내)' 를 적어�
   ctx.ceWriteStoredExceptions([{ name: '휴일', start: '2026-10-03', end: '2026-10-03', role: ctx.CE_ROLE.USHER }]);
   const out = ctx.ceGenerateMonth(2026, 10);
   const oct = ss.getSheetByName('2026-10');
-  const wk = b => [oct._get(b + 1, 9), oct._get(b + 2, 9)].map(String).join(',');
+  const wk = b => ushersAt(oct, b).join(',');
   assert.strictEqual(wk(blk(0)), '안2,안3', '9/28 주는 9월 표 그대로');
   assert.strictEqual(wk(blk(1)), '안4,안5', '다음 주는 그 다음 두 사람');
   assert.ok(plain(out.notes).some(n => n.indexOf('9/30 주 현관안내는 [2026-09] 표에 적힌 사람을 그대로') === 0), plain(out.notes).join('\n'));
@@ -3435,7 +3437,8 @@ test('그 주 수요일이 지나 그 주 기도 백업을 그대로 둘 때, �
   const { ctx, ss } = prepared(fullRotations());
   ctx.ceGenerateMonth(2026, 9);
   const sep = ss.getSheetByName('2026-09');
-  const who = String(sep._get(blk(1) + SUB, 7));                 // 9/12(토) 기도 백업 첫 사람
+  assert.strictEqual(String(sep._get(blk(1), BCOL)), '(9,12)');
+  const who = backupsAt(sep, blk(1))[0];                         // 9/12(토) 기도 백업 첫 사람
   ctx.ceWriteStoredExceptions([{ name: who, start: '2026-09-12', end: '2026-09-12', role: ctx.CE_ROLE.ALL }]);
   const out = ctx.ceGenerateMonth(2026, 9, { keepUntil: '2026-09-10' });
   assert.ok(plain(out.notes).some(n => n.indexOf('9/12(토) 기도 백업 ' + who + ' 님은 달력에 빠진다고') === 0), plain(out.notes).join('\n'));
@@ -3446,12 +3449,14 @@ test('리셋 전에 만든 앞 달 표의 나뉜 주 현관안내 머리글이 1
   for (let k = 9; k <= 12; k++) ctx.ceGenerateMonth(2026, k);
   const dec = ss.getSheetByName('2026-12');
   const last = lastWeekRow(dec);
-  assert.strictEqual(String(dec._get(last, 9)), '(30,2)', '전제: 리셋 전 12월 표는 1/2 까지 맡음');
+  assert.strictEqual(String(dec._get(last, UCOL)), '(30,2)', '전제: 리셋 전 12월 표는 1/2 까지 맡음');
+  assert.strictEqual(String(dec._get(last, BCOL)), '(30,2)');
   ctx.ceSetRestartMonth(2027, 1);
   const jan = ctx.ceGenerateMonth(2027, 1);
   assert.ok(plain(jan.notes).some(n => /\[2026-12\] 표 마지막 줄의 [^칸]*1\/2 칸에는 예전\(리셋 전\) 이름/.test(n)), plain(jan.notes).join('\n'));
   ctx.ceGenerateMonth(2026, 12, { keepUntil: '2026-12-17' });
-  assert.strictEqual(String(dec._get(lastWeekRow(dec), 9)), '(30)');
+  assert.strictEqual(String(dec._get(lastWeekRow(dec), UCOL)), '(30)');
+  assert.strictEqual(String(dec._get(lastWeekRow(dec), BCOL)), '(30)');
   const again = ctx.ceGenerateMonth(2027, 1);
   assert.ok(!plain(again.notes).some(n => n.indexOf('표 마지막 줄') >= 0), plain(again.notes).join('\n'));
 });
@@ -3544,9 +3549,9 @@ test('월별 표 설교자 아래 본문 줄에 그날 본문이 들어간다', 
   // 1/4 ~ 1/9
   assert.deepStrictEqual([2, 3, 4, 5, 6, 7].map(c => String(sh._get(blk(1) + PAS, c))),
     ['창 1장', '창 5장', '창 9장', '창 13장', '창 17장', '창 21장']);
-  // 설교자·기도 백업 줄은 그대로
+  // 설교자 줄과 I열 기도 백업은 그대로
   assert.ok(String(sh._get(blk(1) + 1, 2)).length > 0, '1/4 설교자');
-  assert.ok(String(sh._get(blk(1) + SUB, 4)).length > 0, '1/6 기도 백업');
+  assert.ok(backupsAt(sh, blk(1))[0].length > 0, '1/6 주 기도 백업');
   // 본문 칸은 글자 서식이라 '1-2' 같은 글이 날짜로 바뀌지 않는다
   assert.strictEqual(sh.formats.get((blk(1) + PAS) + ',2'), '@');
   // 다시 읽으면 본문은 이름이 아니다
@@ -3575,16 +3580,24 @@ test('본문 줄이 없던 예전 표도 다시 만들면 본문 줄이 생기�
   ctx.ceGenerateMonth(2027, 1);
   let sh = ss.getSheetByName('2027-01');
   const before = sermonsOf(sh, '2027-01').map(d => d.name);
-  // 본문 줄을 뺀 네 줄 모양으로 다시 씁니다
-  const rows = [sh._get(1, 1), ''].map(v => [v]);
+  const beforeBackups = [];
+  for (let base = 3; String(sh._get(base, 1)) === 'Date'; base += BLK) beforeBackups.push(backupsAt(sh, base).join(','));
+  // 본문 줄을 뺀 네 줄 모양(기도 백업은 날짜 칸 아래 두 줄, 현관안내는 I열)으로 다시 씁니다
+  const title = sh._get(1, 1);
   const old = [];
   for (let base = 3; String(sh._get(base, 1)) === 'Date'; base += BLK) {
-    for (const k of [0, 1, SUB, SUB + 1]) old.push([1, 2, 3, 4, 5, 6, 7, 8, 9].map(c => sh._get(base + k, c)));
+    const days = String(sh._get(base, BCOL)).match(/\d+/g) || [];
+    const pair = backupsAt(sh, base);
+    const r = k => [1, 2, 3, 4, 5, 6, 7, 8, 9].map(c => c === 9 ? sh._get(base + k, UCOL) : sh._get(base + k, c));
+    const sub = (k, label) => [1, 2, 3, 4, 5, 6, 7, 8, 9].map(c =>
+      c === 1 ? label : (c <= 7 && days.indexOf(String(Number(sh._get(base, c)))) >= 0 ? pair[k] : ''));
+    old.push(r(0), r(1), sub(0, '기도 백업'), sub(1, ''));
   }
   ss.deleteSheet(sh);
   sh = ss.insertSheet('2027-01');
-  sh._set(1, 1, rows[0][0]);
+  sh._set(1, 1, title);
   sh._set(2, 2, '월'); sh._set(2, 3, '화'); sh._set(2, 4, '수'); sh._set(2, 5, '목'); sh._set(2, 6, '금'); sh._set(2, 7, '토');
+  sh._set(2, 9, '현관안내(수,토)');
   old.forEach((row, i) => row.forEach((v, j) => sh._set(3 + i, 1 + j, v)));
   assert.strictEqual(String(sh._get(3 + 4, 1)), 'Date', '전제: 네 줄짜리 표');
   const cells = plain(ctx.ceReadMonthCellsNow('2027-01'));
@@ -3595,6 +3608,10 @@ test('본문 줄이 없던 예전 표도 다시 만들면 본문 줄이 생기�
   assert.strictEqual(String(sh._get(blk(1) + PAS, 1)), '본문');
   assert.strictEqual(String(sh._get(blk(1) + PAS, 2)), '창 1장');
   assert.deepStrictEqual(sermonsOf(sh, '2027-01').map(d => d.name), before);
+  const afterBackups = [];
+  for (let base = 3; String(sh._get(base, 1)) === 'Date'; base += BLK) afterBackups.push(backupsAt(sh, base).join(','));
+  assert.deepStrictEqual(afterBackups, beforeBackups, '기도 백업은 I열로 옮겨 그대로');
+  assert.strictEqual(String(sh._get(2, BCOL)), '기도백업(수,토)');
 });
 
 test('앞뒤 달과 겹치는 날 본문은 그 날짜 달 표에 적힌 것을 따른다', () => {
@@ -3616,6 +3633,91 @@ test('앞뒤 달과 겹치는 날 본문은 그 날짜 달 표에 적힌 것을 
   ctx.ceGenerateMonth(2027, 3);
   assert.strictEqual(String(mar._get(last + PAS, 5)), '왕하 13장 14-21절', '3월 표의 4/1 은 4월 표를 따른다');
   assert.strictEqual(String(mar._get(last + PAS, 2)), '왕하 1장 1-8절', '3월 표의 3/29 는 그대로');
+});
+
+/* ---------- 기도 백업 I열: 휴일·빈칸·못 채운 주·이웃 달 ---------- */
+
+test('기도 백업 주의 수·토가 모두 휴일이면 I열 두 칸을 비우고 메모를 남긴다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceRenderCalendar(2026, 9);
+  const cal = ss.getSheetByName('달력(예외자)');
+  for (const d of [16, 19]) { const c = findDayCell(cal, d); cal._set(c.row, c.col, '휴일'); }
+  ctx.ceGenerateMonth(2026, 9);
+  const sh = ss.getSheetByName('2026-09');
+  const base = blk(2);
+  assert.strictEqual(String(sh._get(base, BCOL)), '(16,19)', '날짜는 남는다');
+  assert.deepStrictEqual(plain(backupsAt(sh, base)), ['', '']);
+  assert.strictEqual(sh.notes.get((base + 1) + ',' + BCOL), '휴일 — 직접 입력하세요');
+  // 비운 주는 순서를 쓰지 않는다: 다음 주가 그 순서를 이어받는다
+  assert.deepStrictEqual(plain(backupsAt(sh, blk(1))), ['백3', '백1']);
+  assert.deepStrictEqual(plain(backupsAt(sh, blk(3))), ['백2', '백3']);
+});
+
+test("수요일을 '빈칸' 으로 두면 기도 백업 머리글에 토요일만 남고, 머리 칸 메모에 이유를 적는다", () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceRenderCalendar(2026, 9);
+  const cal = ss.getSheetByName('달력(예외자)');
+  const c = findDayCell(cal, 9);
+  cal._set(c.row, c.col, '빈칸');
+  ctx.ceGenerateMonth(2026, 9);
+  const sh = ss.getSheetByName('2026-09');
+  assert.strictEqual(String(sh._get(blk(1), BCOL)), '(12)');
+  assert.strictEqual(sh.formats.get(blk(1) + ',' + BCOL), '@', "'(12)' 가 -12 로 바뀌지 않게 글자 서식");
+  assert.ok(backupsAt(sh, blk(1)).every(Boolean), '토요일 두 사람은 선다');
+  assert.ok(String(sh.notes.get(blk(1) + ',' + BCOL)).indexOf('9/9(수) 은 빈칸이라') >= 0, sh.notes.get(blk(1) + ',' + BCOL));
+  // 다시 읽으면 9/9 는 기도 백업이 없고 9/12 는 있다
+  const cells = plain(ctx.ceReadMonthCellsNow('2026-09'));
+  assert.deepStrictEqual(cells.days['2026-09-09'].subs, []);
+  assert.deepStrictEqual(cells.days['2026-09-12'].subs, plain(backupsAt(sh, blk(1))));
+});
+
+test('그 주 기도 백업 명단 전원이 빠지면 I열 빈 칸을 진한 빨강으로 표시하고 이유를 적는다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  // 저장 탭은 하루에 한 줄: 9/16(수)·9/19(토) 둘 다 셋 모두 빠짐
+  const ex = [];
+  for (const day of ['2026-09-16', '2026-09-19']) for (const n of ['백1', '백2', '백3']) ex.push({ name: n, start: day, end: day, role: ctx.CE_ROLE.ALL });
+  ctx.ceWriteStoredExceptions(ex);
+  const out = ctx.ceGenerateMonth(2026, 9);
+  const sh = ss.getSheetByName('2026-09');
+  const base = blk(2);
+  assert.deepStrictEqual(plain(backupsAt(sh, base)), ['', '']);
+  for (const r of [base + 1, base + 2]) {
+    assert.strictEqual(sh.getRange(r, BCOL).getBackground(), '#ea9999', r + '줄');
+    assert.strictEqual(sh.notes.get(r + ',' + BCOL), '배정할 사람이 없습니다 (전원 예외)');
+  }
+  assert.ok(plain(out.warnings).join('\n').indexOf('2026-09-16') >= 0, plain(out.warnings).join('\n'));
+});
+
+test('앞 달 표 I열에서 손으로 고친 두 사람은 다음 달 표의 같은 주에도 그대로 보인다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceGenerateMonth(2026, 9);
+  const sep = ss.getSheetByName('2026-09');
+  const last = lastWeekRow(sep);
+  assert.strictEqual(String(sep._get(last, BCOL)), '(30,3)');
+  sep._set(last + 1, BCOL, '손님');
+  ctx.ceGenerateMonth(2026, 10);
+  const oct = ss.getSheetByName('2026-10');
+  assert.strictEqual(String(oct._get(3, BCOL)), '(30,3)');
+  assert.deepStrictEqual(plain(backupsAt(oct, 3)), plain(backupsAt(sep, last)));
+  assert.deepStrictEqual(plain(subsOn(oct, '2026-10', '2026-10-03')), plain(backupsAt(sep, last)));
+});
+
+test("I열 머리글을 '기도 백업(수,토)' 로 띄어 써도 기도 백업 열로 읽는다", () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceGenerateMonth(2026, 9);
+  const want = plain(ctx.ceReadMonthCellsNow('2026-09'));
+  ss.getSheetByName('2026-09')._set(2, BCOL, '기도 백업(수,토)');
+  assert.deepStrictEqual(plain(ctx.ceReadMonthCellsNow('2026-09')), want);
+});
+
+test('I·J열 머리글(2행)을 지워도 기도 백업·현관안내를 제자리에서 읽는다', () => {
+  const { ctx, ss } = prepared(fullRotations());
+  ctx.ceGenerateMonth(2026, 9);
+  const want = plain(ctx.ceReadMonthCellsNow('2026-09'));
+  const sh = ss.getSheetByName('2026-09');
+  sh._set(2, BCOL, '');
+  sh._set(2, UCOL, '');
+  assert.deepStrictEqual(plain(ctx.ceReadMonthCellsNow('2026-09')), want);
 });
 
 console.log('\n' + passed + ' passed');

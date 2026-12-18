@@ -83,12 +83,6 @@ function ceSetupAll() {
   var created = [];
   var updated = [];
   var renamed = ceRenameLegacyTabs();
-  ceRemoveQtTab();                // 예전 '생명의 삶' 탭은 이제 쓰지 않습니다
-  try {
-    ceRemoveQtTrigger();          // 체크박스로 창을 띄우던 트리거도 걷어냅니다
-  } catch (err) {
-    // 못 지워도 나머지는 그대로 됩니다.
-  }
 
   if (ceSetupSettings()) created.push(CE_TAB.SETTINGS);
   else ceDescribeUpgrade(CE_TAB.SETTINGS, ceUpgradeSettings(), '항목', updated);
