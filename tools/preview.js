@@ -45,7 +45,7 @@ console.log(`\n${year}년 ${month}월 새벽 설교자 및 백업   (기준일 $
 console.log(pad('', 10) + ['월', '화', '수', '목', '금', '토'].map(d => pad(d, 12)).join('') +
   '  |  ' + pad('기도백업(수,토)', 16) + '|  ' + '현관안내(수,토)');
 for (const week of grid.weeks) {
-  // 한 주 블록은 Date / 설교자 / 본문 세 줄, 기도 백업은 I열, 현관안내는 J열
+  // 한 주 블록은 Date / 설교자 / 본문 세 줄 + 빈 줄, 기도 백업은 I열, 현관안내는 J열
   const rows = { Date: [], 설교자: [], 본문: [] };
   let firstIso = '';
   const days = [];
@@ -72,9 +72,10 @@ for (const week of grid.weeks) {
     console.log(pad(label, 10) + rows[label].map(v => pad(v, 12)).join('') +
       '  |  ' + pad(backupSide[i] || '', 16) + '|  ' + (usherSide[i] || ''));
   });
+  console.log('-'.repeat(110));
+  console.log('');                // 주 사이 빈 줄
 }
-console.log('-'.repeat(110));
-console.log('\n* 같은 요일 횟수(월요일 1번, 다른 요일 2번)를 넘어 다른 날과 순서를 바꾼 자리');
+console.log('* 같은 요일 횟수(월요일 1번, 다른 요일 2번)를 넘어 다른 날과 순서를 바꾼 자리');
 console.log('휴일로 잡은 날은 설교자를 휴일(설교) 명단에서 넣고, 기도 백업은 비워 둡니다 (한목사)');
 console.log('토요일 설교는 토요설교 명단으로 따로 돕니다 (강목사·조전도사)');
 console.log('기도 백업은 한 주에 두 사람이 수·토를 함께 맡고, 다음 주에 다음 두 사람으로 넘어갑니다');

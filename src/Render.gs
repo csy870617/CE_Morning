@@ -3,7 +3,7 @@
  *
  *   A열 = 항목 이름,  B~G열 = 월~토,  H열 = 띄우는 빈 열
  *   I열 = 기도백업(수,토),  J열 = 현관안내(수,토)
- *   한 주마다 Date / 설교자 / 본문 세 줄 (한 칸에 한 사람)
+ *   한 주마다 Date / 설교자 / 본문 세 줄 (한 칸에 한 사람) + 주 사이를 띄우는 빈 줄 하나
  *   I·J열은 주마다 맨 윗칸에 그 주 날짜 '(2,5)', 그 아래 두 칸에 한 사람씩
  */
 
@@ -11,7 +11,8 @@ var CE_OUT = {
   TITLE_ROW: 1,
   DOW_ROW: 2,
   FIRST_BLOCK_ROW: 3,
-  BLOCK_ROWS: 3,    // 한 주 블록: Date / 설교자 / 본문
+  BLOCK_ROWS: 4,    // 한 주 블록: Date / 설교자 / 본문 / 빈 줄 (표가 빽빽해 보이지 않게)
+  CONTENT_ROWS: 3,  // 그 가운데 글이 들어가는 줄 (Date / 설교자 / 본문)
   PASSAGE_ROW: 2,   // 블록 안에서 본문 줄의 자리 (base + 2)
   COLS: 6,          // 월~토
   FIRST_COL: 2,     // B열
@@ -25,8 +26,8 @@ var CE_BACKUP_HEADERS = [CE_BACKUP_HEADER, '기도 백업(수,토)'];   // 읽�
 var CE_USHER_HEADER = '현관안내(수,토)';
 /* 기도 백업이 날짜 칸 안에 있던 예전 표는 현관안내가 I열이었습니다. (읽을 때만 씁니다) */
 var CE_OLD_USHER_COL = 9;
-/* 표 한 블록이 세 줄이라, 기도 백업·현관안내 칸은 머리글(날짜) 아래 두 칸입니다. 한 칸에 한 사람. */
-var CE_USHER_SLOT_ROWS = CE_OUT.BLOCK_ROWS - 1;
+/* 블록의 글 줄이 셋이라, 기도 백업·현관안내 칸은 머리글(날짜) 아래 두 칸입니다. 한 칸에 한 사람. */
+var CE_USHER_SLOT_ROWS = CE_OUT.CONTENT_ROWS - 1;
 var CE_USHER_GAP_NOTE = '현관안내를 두 명 다 채우지 못했습니다. ' +
   '그 주 기도 백업으로 선 사람과 그 주 예외자는 세우지 않습니다.';
 var CE_BACKUP_GAP_NOTE = '배정할 사람이 없습니다 (전원 예외)';
@@ -1699,7 +1700,7 @@ function ceWriteMonthSheet(year, month, grid, sched, cfg, rot, nbIn) {
       preachers.push(hidden ? '' : (borrowed ? borrowed.preacher : (a.preacher || '')));
     }
 
-    sh.getRange(base, 1, CE_OUT.BLOCK_ROWS, 1)
+    sh.getRange(base, 1, CE_ROW_LABELS.length, 1)
       .setValues(CE_ROW_LABELS.map(function (t) { return [t]; }))
       .setFontWeight('bold').setFontSize(9).setWrap(true);
 
@@ -1720,14 +1721,14 @@ function ceWriteMonthSheet(year, month, grid, sched, cfg, rot, nbIn) {
     var fromNb = ownerCells ? ownerCells.ushers[week[0].iso] : null;
     if (hideWeek) fromNb = [];
     written = written.concat(ceWriteUsherBlock(sh, base, week, sched, cfg, fromNb, splitFrom, splitBefore) || []);
-    sh.getRange(base, CE_OUT.FIRST_COL, CE_OUT.BLOCK_ROWS, CE_OUT.COLS).setHorizontalAlignment('center');
+    sh.getRange(base, CE_OUT.FIRST_COL, CE_OUT.CONTENT_ROWS, CE_OUT.COLS).setHorizontalAlignment('center');
 
     // 이번 달이 아닌 칸은 흐리게 (앞뒤 달 시트와 이름은 서로 같습니다)
     for (var k = 0; k < CE_OUT.COLS; k++) {
       var cellInfo = week[k];
       var col = CE_OUT.FIRST_COL + k;
       if (!cellInfo.inMonth) {
-        sh.getRange(base, col, CE_OUT.BLOCK_ROWS, 1).setFontColor(CE_COLOR.OUT_OF_MONTH);
+        sh.getRange(base, col, CE_OUT.CONTENT_ROWS, 1).setFontColor(CE_COLOR.OUT_OF_MONTH);
       }
       // 이웃 달에서 빌려 온 칸은 그 달 시트가 주인이므로 표시를 덧대지 않습니다.
       if (ceBorrowedCell(nb, cellInfo.iso)) continue;
@@ -1751,16 +1752,23 @@ function ceWriteMonthSheet(year, month, grid, sched, cfg, rot, nbIn) {
     }
   }
 
-  var lastRow = CE_OUT.FIRST_BLOCK_ROW + grid.weeks.length * CE_OUT.BLOCK_ROWS - 1;
-  sh.getRange(CE_OUT.DOW_ROW, 1, lastRow - CE_OUT.DOW_ROW + 1, totalCols)
-    .setBorder(true, true, true, true, true, true, CE_COLOR.BORDER, SpreadsheetApp.BorderStyle.SOLID);
+  // 마지막 주 본문 줄. 그 아래 빈 줄 하나를 두고 이름 체크 목록이 옵니다.
+  var lastRow = CE_OUT.FIRST_BLOCK_ROW + (grid.weeks.length - 1) * CE_OUT.BLOCK_ROWS + CE_OUT.CONTENT_ROWS - 1;
 
-  // 기도 백업·현관안내 열 머리글과 테두리. 표와 같은 모양으로 맞춥니다.
+  // 기도 백업·현관안내 열 머리글. 표와 같은 모양으로 맞춥니다.
   sh.getRange(CE_OUT.DOW_ROW, CE_OUT.BACKUP_COL, 1, 2).setValues([[CE_BACKUP_HEADER, CE_USHER_HEADER]])
     .setBackground(CE_COLOR.HEAD_BG).setFontColor('#ffffff')
     .setFontWeight('bold').setFontSize(9).setHorizontalAlignment('center').setWrap(true);
-  sh.getRange(CE_OUT.DOW_ROW, CE_OUT.BACKUP_COL, lastRow - CE_OUT.DOW_ROW + 1, 2)
-    .setBorder(true, true, true, true, true, true, CE_COLOR.BORDER, SpreadsheetApp.BorderStyle.SOLID);
+
+  // 테두리는 주마다 따로 둘러, 주 사이 빈 줄은 줄 없이 비어 보이게 합니다. 첫 주는 요일 머리글과 한 덩어리입니다.
+  for (var bw = 0; bw < grid.weeks.length; bw++) {
+    var top = bw === 0 ? CE_OUT.DOW_ROW : CE_OUT.FIRST_BLOCK_ROW + bw * CE_OUT.BLOCK_ROWS;
+    var bottom = CE_OUT.FIRST_BLOCK_ROW + bw * CE_OUT.BLOCK_ROWS + CE_OUT.CONTENT_ROWS - 1;
+    sh.getRange(top, 1, bottom - top + 1, totalCols)
+      .setBorder(true, true, true, true, true, true, CE_COLOR.BORDER, SpreadsheetApp.BorderStyle.SOLID);
+    sh.getRange(top, CE_OUT.BACKUP_COL, bottom - top + 1, 2)
+      .setBorder(true, true, true, true, true, true, CE_COLOR.BORDER, SpreadsheetApp.BorderStyle.SOLID);
+  }
 
   var pickerEnd = ceWriteNamePicker(sh, lastRow + 2, totalCols, grid, written);
 
